@@ -25,13 +25,24 @@ GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 MISTRAL_ENDPOINT = "https://api.mistral.ai/v1/chat/completions"
 
-# Primary provider first; Gemini and Mistral are automatic fallbacks.
+# Provider order is intentional: low-cost/fast options first, then broader
+# commercial and routing providers. Any provider without a configured key is skipped.
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 MISTRAL_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-small-latest")
 
-# GitHub Actions secrets expected: GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY.
-# Optional model overrides: GROQ_MODEL, GEMINI_MODEL, MISTRAL_MODEL.
+OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "openai/gpt-4.1-mini")
+TOGETHER_MODEL = os.environ.get("TOGETHER_MODEL", "meta-llama/Llama-3.3-70B-Instruct-Turbo")
+FIREWORKS_MODEL = os.environ.get("FIREWORKS_MODEL", "accounts/fireworks/models/llama-v3p3-70b-instruct")
+CEREBRAS_MODEL = os.environ.get("CEREBRAS_MODEL", "llama-3.3-70b")
+COHERE_MODEL = os.environ.get("COHERE_MODEL", "command-a-03-2025")
+XAI_MODEL = os.environ.get("XAI_MODEL", "grok-3-mini")
+ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-3-7-sonnet-latest")
+
+# Add any of these as GitHub Actions secrets to enable that provider.
+# Optional model overrides use the matching *_MODEL environment variable.
 SHOW_PRICE_AND_RATING = True
 ASSOCIATE_TAG_ENV = "AMAZON_ASSOCIATE_TAG"
 
@@ -122,17 +133,131 @@ def _chat_mistral(prompt: str, temperature: float, max_tokens: int) -> str:
     return content.strip()
 
 
+def _chat_openai_compatible(
+    provider: str, env_key: str, endpoint: str, model: str,
+    prompt: str, temperature: float, max_tokens: int,
+) -> str:
+    key = os.environ.get(env_key)
+    if not key:
+        raise RuntimeError(f"{env_key} is not configured")
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    data = _post_json(
+        endpoint,
+        {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        payload,
+    )
+    content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"{provider} returned an empty response")
+    return content.strip()
+
+
+def _chat_openai(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "OpenAI", "OPENAI_API_KEY", "https://api.openai.com/v1/chat/completions",
+        OPENAI_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_deepseek(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "DeepSeek", "DEEPSEEK_API_KEY", "https://api.deepseek.com/chat/completions",
+        DEEPSEEK_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_openrouter(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "OpenRouter", "OPENROUTER_API_KEY", "https://openrouter.ai/api/v1/chat/completions",
+        OPENROUTER_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_together(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "Together AI", "TOGETHER_API_KEY", "https://api.together.xyz/v1/chat/completions",
+        TOGETHER_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_fireworks(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "Fireworks AI", "FIREWORKS_API_KEY", "https://api.fireworks.ai/inference/v1/chat/completions",
+        FIREWORKS_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_cerebras(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "Cerebras", "CEREBRAS_API_KEY", "https://api.cerebras.ai/v1/chat/completions",
+        CEREBRAS_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_cohere(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "Cohere", "COHERE_API_KEY", "https://api.cohere.com/compatibility/v1/chat/completions",
+        COHERE_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_xai(prompt: str, temperature: float, max_tokens: int) -> str:
+    return _chat_openai_compatible(
+        "xAI", "XAI_API_KEY", "https://api.x.ai/v1/chat/completions",
+        XAI_MODEL, prompt, temperature, max_tokens,
+    )
+
+
+def _chat_anthropic(prompt: str, temperature: float, max_tokens: int) -> str:
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("ANTHROPIC_API_KEY is not configured")
+    data = _post_json(
+        "https://api.anthropic.com/v1/messages",
+        {
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        },
+        {
+            "model": ANTHROPIC_MODEL,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+    )
+    content = "".join(
+        block.get("text", "") for block in (data.get("content") or [])
+        if block.get("type") == "text"
+    ).strip()
+    if not content:
+        raise RuntimeError("Anthropic returned an empty response")
+    return content
+
+
 def _chat(prompt: str, temperature: float = 0.7, max_tokens: int = 2500) -> str:
-    """Try Groq first, then Gemini, then Mistral; each provider is used only if its secret exists."""
+    """Try configured providers in order; continue to the next after any failure."""
     providers = (
-        ("Groq", _chat_groq),
-        ("Gemini", _chat_gemini),
-        ("Mistral", _chat_mistral),
+        ("Groq", "GROQ_API_KEY", _chat_groq),
+        ("Gemini", "GEMINI_API_KEY", _chat_gemini),
+        ("Mistral", "MISTRAL_API_KEY", _chat_mistral),
+        ("OpenAI", "OPENAI_API_KEY", _chat_openai),
+        ("Anthropic", "ANTHROPIC_API_KEY", _chat_anthropic),
+        ("DeepSeek", "DEEPSEEK_API_KEY", _chat_deepseek),
+        ("OpenRouter", "OPENROUTER_API_KEY", _chat_openrouter),
+        ("Together AI", "TOGETHER_API_KEY", _chat_together),
+        ("Fireworks AI", "FIREWORKS_API_KEY", _chat_fireworks),
+        ("Cerebras", "CEREBRAS_API_KEY", _chat_cerebras),
+        ("Cohere", "COHERE_API_KEY", _chat_cohere),
+        ("xAI", "XAI_API_KEY", _chat_xai),
     )
     failures = []
-    for name, call in providers:
-        env_key = {"Groq": "GROQ_API_KEY", "Gemini": "GEMINI_API_KEY",
-                   "Mistral": "MISTRAL_API_KEY"}[name]
+    for name, env_key, call in providers:
         if not os.environ.get(env_key):
             print(f"    {name} fallback skipped: {env_key} is not configured.")
             continue
@@ -142,7 +267,6 @@ def _chat(prompt: str, temperature: float = 0.7, max_tokens: int = 2500) -> str:
             print(f"    Generated successfully with {name}.")
             return result
         except Exception as exc:
-            # Do not print request URLs or credentials; report provider and error only.
             status = getattr(getattr(exc, "response", None), "status_code", None)
             detail = f"HTTP {status}" if status else str(exc)
             failures.append(f"{name}: {detail}")
