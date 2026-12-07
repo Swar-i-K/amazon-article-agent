@@ -12,17 +12,53 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Checkout video agent product facts
-        uses: actions/checkout@v4
-        with:
-          repository: Swar-i-K/amazon-video-agent
-          ref: main
-          path: video-agent
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Download only required product facts.yaml files
+        run: |
+          python - <<'PY'
+          import csv
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          repo = "Swar-i-K/amazon-video-agent"
+          branch = "main"
+          facts_root = "video-agent/projects"
+
+          with open("jobs.csv", newline="", encoding="utf-8-sig") as f:
+              reader = csv.DictReader(f)
+              if not reader.fieldnames or "asins" not in reader.fieldnames:
+                  raise SystemExit("jobs.csv must contain an 'asins' column")
+              asins = sorted({
+                  asin.strip().upper()
+                  for row in reader
+                  for asin in (row.get("asins") or "").split(";")
+                  if re.fullmatch(r"[A-Z0-9]{10}", asin.strip().upper())
+              })
+
+          print(f"Fetching facts.yaml for {len(asins)} ASIN(s); no repository checkout.")
+          for asin in asins:
+              url = f"https://raw.githubusercontent.com/{repo}/{branch}/projects/{asin}/facts.yaml"
+              destination = os.path.join(facts_root, asin, "facts.yaml")
+              os.makedirs(os.path.dirname(destination), exist_ok=True)
+              request = urllib.request.Request(url, headers={"User-Agent": "amazon-article-agent"})
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      data = response.read()
+                  with open(destination, "wb") as out:
+                      out.write(data)
+                  print(f"  DOWNLOADED {asin}/facts.yaml ({len(data)} bytes)")
+              except urllib.error.HTTPError as error:
+                  if error.code == 404:
+                      print(f"  NOT FOUND {asin}/facts.yaml; article agent will use its normal fallback.")
+                  else:
+                      raise
+          PY
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
