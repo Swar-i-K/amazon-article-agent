@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Download only required product facts.yaml files
+      - name: Download and preflight required product facts.yaml files
         run: |
           python - <<'PY'
           import csv
@@ -26,7 +26,10 @@ jobs:
           import urllib.error
           import urllib.request
 
-          repo = "Swar-i-K/amazon-video-agent"
+          sources = [
+              "Swar-i-K/affiliate-control-center",
+              "Swar-i-K/amazon-video-agent",
+          ]
           branch = "main"
           facts_root = "video-agent/projects"
 
@@ -41,23 +44,48 @@ jobs:
                   if re.fullmatch(r"[A-Z0-9]{10}", asin.strip().upper())
               })
 
-          print(f"Fetching facts.yaml for {len(asins)} ASIN(s); no repository checkout.")
+          if not asins:
+              raise SystemExit("No valid ASINs found in jobs.csv")
+
+          print(f"Preparing facts.yaml for {len(asins)} ASIN(s).")
+          missing = []
           for asin in asins:
-              url = f"https://raw.githubusercontent.com/{repo}/{branch}/projects/{asin}/facts.yaml"
               destination = os.path.join(facts_root, asin, "facts.yaml")
               os.makedirs(os.path.dirname(destination), exist_ok=True)
-              request = urllib.request.Request(url, headers={"User-Agent": "amazon-article-agent"})
-              try:
-                  with urllib.request.urlopen(request, timeout=30) as response:
-                      data = response.read()
-                  with open(destination, "wb") as out:
-                      out.write(data)
-                  print(f"  DOWNLOADED {asin}/facts.yaml ({len(data)} bytes)")
-              except urllib.error.HTTPError as error:
-                  if error.code == 404:
-                      print(f"  NOT FOUND {asin}/facts.yaml; article agent will use its normal fallback.")
-                  else:
-                      raise
+              downloaded = False
+
+              for repo in sources:
+                  url = f"https://raw.githubusercontent.com/{repo}/{branch}/projects/{asin}/facts.yaml"
+                  request = urllib.request.Request(url, headers={"User-Agent": "amazon-article-agent"})
+                  try:
+                      with urllib.request.urlopen(request, timeout=30) as response:
+                          data = response.read()
+                      text = data.decode("utf-8")
+                      if not re.search(rf"(?m)^asin:\s*['"]?{re.escape(asin)}['"]?\s*$", text):
+                          raise SystemExit(f"{repo}/{asin}/facts.yaml has a missing or mismatched asin field")
+                      if not re.search(r"(?m)^product_name:\s*.+", text):
+                          raise SystemExit(f"{repo}/{asin}/facts.yaml is missing product_name")
+                      with open(destination, "wb") as out:
+                          out.write(data)
+                      print(f"  DOWNLOADED {asin}/facts.yaml from {repo} ({len(data)} bytes)")
+                      downloaded = True
+                      break
+                  except urllib.error.HTTPError as error:
+                      if error.code != 404:
+                          raise
+                      print(f"  NOT FOUND in {repo}: {asin}/facts.yaml")
+
+              if not downloaded:
+                  missing.append(asin)
+
+          if missing:
+              raise SystemExit(
+                  "Missing verified facts.yaml for these job ASINs: " + ", ".join(missing)
+                  + ". Add facts to affiliate-control-center/projects/<ASIN>/facts.yaml "
+                  "or amazon-video-agent/projects/<ASIN>/facts.yaml before generating articles."
+              )
+
+          print("Preflight passed: every ASIN in jobs.csv has a matching facts.yaml.")
           PY
 
       - name: Install Python dependencies
