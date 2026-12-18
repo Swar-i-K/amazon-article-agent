@@ -61,7 +61,7 @@ jobs:
                       with urllib.request.urlopen(request, timeout=30) as response:
                           data = response.read()
                       text = data.decode("utf-8")
-                      if not re.search(rf"(?m)^asin:\s*['"]?{re.escape(asin)}['"]?\s*$", text):
+                      if not re.search(rf"(?m)^asin:\s*{re.escape(asin)}\s*$", text):
                           raise SystemExit(f"{repo}/{asin}/facts.yaml has a missing or mismatched asin field")
                       if not re.search(r"(?m)^product_name:\s*.+", text):
                           raise SystemExit(f"{repo}/{asin}/facts.yaml is missing product_name")
