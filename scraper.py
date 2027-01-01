@@ -5,6 +5,7 @@ Amazon may block automated access. This module reports the observed failure
 instead of claiming to bypass CAPTCHAs or fabricating product information.
 """
 import json
+import os
 import random
 import re
 import time
@@ -252,7 +253,7 @@ def _firecrawl_scrape_asin(asin, url):
 
 
 def scrape_asin(asin, retries=2, headless=True):
-    """Read a product page, classify common failures, and retry transient errors."""
+    """Read Amazon first, then Firecrawl; retain structured failure diagnostics."""
     asin = str(asin).strip().upper()
     url = f"{AMAZON_DOMAIN}/dp/{asin}"
     if not re.fullmatch(r"[A-Z0-9]{10}", asin):
@@ -280,54 +281,68 @@ def scrape_asin(asin, retries=2, headless=True):
                 page.wait_for_timeout(1000)
                 html = page.content()
                 final_url = page.url
-            page_title = page.title()
-            body_excerpt = _clean(page.locator("body").inner_text(timeout=3000))[:320]
+                page_title = page.title()
+                try:
+                    body_excerpt = _clean(page.locator("body").inner_text(timeout=3000))[:320]
+                except Exception:
+                    body_excerpt = ""
                 context.close()
                 browser.close()
                 browser = None
 
             if _looks_like_captcha(html) or "validatecaptcha" in final_url.lower():
                 last_error = "captcha_or_block"
-                attempts.append({"provider": "amazon_playwright", "attempt": attempt, "http_status": status, "final_url": final_url, "page_title": page_title, "body_excerpt": body_excerpt, "classification": last_error})
             elif status in (404, 410):
                 last_error = f"http_{status}_not_found"
-                attempts.append({"provider": "amazon_playwright", "attempt": attempt, "http_status": status, "final_url": final_url, "page_title": page_title, "classification": last_error})
             elif status in (429, 503):
                 last_error = f"http_{status}_rate_limited_or_blocked"
-                attempts.append({"provider": "amazon_playwright", "attempt": attempt, "http_status": status, "final_url": final_url, "page_title": page_title, "classification": last_error})
             elif status and status >= 400:
                 last_error = f"http_{status}"
-                attempts.append({"provider": "amazon_playwright", "attempt": attempt, "http_status": status, "final_url": final_url, "page_title": page_title, "classification": last_error})
             else:
                 product = _parse_html(asin, url, html)
                 if product.title:
                     product.ok = True
                     product.source = "amazon_playwright"
-                    product.diagnostics = {"provider": "amazon_playwright", "http_status": status, "final_url": final_url, "page_title": page_title, "attempts": attempts}
+                    product.diagnostics = {
+                        "provider": "amazon_playwright", "http_status": status,
+                        "final_url": final_url, "page_title": page_title,
+                        "attempts": attempts,
+                    }
                     return product
                 lowered = (html or "").lower()
-                if any(term in lowered for term in ["currently unavailable", "product not found", "page not found"]):
-                    last_error = "product_unavailable_or_not_found"
-                else:
-                    last_error = "title_not_found_after_selector_and_jsonld_fallbacks"
-                attempts.append({"provider": "amazon_playwright", "attempt": attempt, "http_status": status, "final_url": final_url, "page_title": page_title, "body_excerpt": body_excerpt, "classification": last_error})
-
+                last_error = (
+                    "product_unavailable_or_not_found"
+                    if any(term in lowered for term in ["currently unavailable", "product not found", "page not found"])
+                    else "title_not_found_after_selector_and_jsonld_fallbacks"
+                )
+            attempts.append({
+                "provider": "amazon_playwright", "attempt": attempt,
+                "http_status": status, "final_url": final_url,
+                "page_title": page_title, "body_excerpt": body_excerpt,
+                "classification": last_error,
+            })
         except Exception as exc:
             last_error = f"browser_error:{type(exc).__name__}:{str(exc)[:180]}"
-            attempts.append({"provider": "amazon_playwright", "attempt": attempt, "classification": last_error})
+            attempts.append({
+                "provider": "amazon_playwright", "attempt": attempt,
+                "classification": last_error,
+            })
         finally:
             if browser is not None:
                 try:
                     browser.close()
                 except Exception:
                     pass
-
         if attempt < max(1, retries):
             time.sleep(min(2 * attempt, 5))
 
     print(f"    AMAZON SCRAPER DIAGNOSTICS {asin}: {json.dumps(attempts, ensure_ascii=False)[:1200]}")
     fallback = _firecrawl_scrape_asin(asin, url)
-    fallback.diagnostics = {**(fallback.diagnostics or {}), "amazon_attempts": attempts, "amazon_last_error": last_error}
+    fallback.diagnostics = {
+        **(fallback.diagnostics or {}),
+        "amazon_attempts": attempts,
+        "amazon_last_error": last_error,
+    }
     if fallback.ok:
         print(f"    FIRECRAWL FALLBACK SUCCEEDED for {asin}: {fallback.title[:90]}")
         return fallback
