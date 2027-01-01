@@ -1,39 +1,25 @@
 """
-scraper.py
-----------
-Fetches product data (title, price, rating, review count, image, feature
-bullets) directly from an Amazon product page using a headless browser
-(Playwright). No Amazon PA-API / no paid scraping service is used.
+Independent Amazon product-page reader.
 
-IMPORTANT / HONEST DISCLAIMER (read README.md too):
-Amazon does not want to be scraped and actively fights it (bot-detection,
-CAPTCHAs, layout changes, IP blocking). This scraper is built to be as
-resilient as reasonably possible for a $0 budget, but it WILL occasionally
-fail on some ASINs. main.py is written to skip a failed ASIN/job and move
-on rather than crash the whole run, and to log clearly what failed so you
-can retry manually later (or paste the data by hand into manual_data.csv,
-see README).
+Amazon may block automated access. This module reports the observed failure
+instead of claiming to bypass CAPTCHAs or fabricating product information.
 """
-
-import re
-import random
-import time
 import json
+import random
+import re
+import time
 from dataclasses import dataclass, field
 from typing import Optional, List
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 AMAZON_DOMAIN = "https://www.amazon.com"
-
 USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/125.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
 ]
 
 
@@ -51,155 +37,223 @@ class Product:
     error: Optional[str] = None
 
 
-def _clean(text: Optional[str]) -> Optional[str]:
-    if not text:
+def _clean(value):
+    if value is None:
         return None
-    return re.sub(r"\s+", " ", text).strip()
+    value = re.sub(r"\\s+", " ", str(value)).strip()
+    return value or None
 
 
-def _looks_like_captcha(html: str) -> bool:
-    markers = [
-        "Enter the characters you see below",
-        "api-services-support@amazon.com",
-        "Sorry, we just need to make sure you're not a robot",
-    ]
-    return any(m in html for m in markers)
-
-
-def scrape_asin(asin: str, retries: int = 3, headless: bool = True) -> Product:
-    """Scrape a single ASIN's product page. Retries with a fresh
-    browser context / user-agent on failure or CAPTCHA."""
-    url = f"{AMAZON_DOMAIN}/dp/{asin}"
-    last_error = None
-
-    for attempt in range(1, retries + 1):
+def _jsonld_objects(soup):
+    for script in soup.select('script[type="application/ld+json"]'):
+        raw = script.string or script.get_text()
+        if not raw:
+            continue
         try:
-            with sync_playwright() as p:
-                browser = p.chromium.launch(headless=headless)
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        stack = data if isinstance(data, list) else [data]
+        while stack:
+            item = stack.pop(0)
+            if isinstance(item, list):
+                stack.extend(item)
+            elif isinstance(item, dict):
+                graph = item.get("@graph")
+                if isinstance(graph, list):
+                    stack.extend(graph)
+                yield item
+
+
+def _first_product_jsonld(soup):
+    for item in _jsonld_objects(soup):
+        types = item.get("@type", [])
+        if isinstance(types, str):
+            types = [types]
+        if any(str(t).lower() == "product" for t in types):
+            return item
+    return {}
+
+
+def _looks_like_captcha(html):
+    lowered = (html or "").lower()
+    markers = [
+        "enter the characters you see below",
+        "api-services-support@amazon.com",
+        "sorry, we just need to make sure you're not a robot",
+        "validatecaptcha",
+        "captcha",
+    ]
+    return any(marker in lowered for marker in markers)
+
+
+def _parse_html(asin, url, html):
+    soup = BeautifulSoup(html or "", "html.parser")
+    structured = _first_product_jsonld(soup)
+
+    title_el = soup.select_one("#productTitle")
+    title = _clean(title_el.get_text(" ", strip=True)) if title_el else None
+    if not title:
+        for selector in ['meta[property="og:title"]', 'meta[name="title"]']:
+            el = soup.select_one(selector)
+            if el and el.get("content"):
+                title = _clean(el["content"])
+                if title:
+                    break
+    if not title and soup.title:
+        title = _clean(soup.title.get_text(" ", strip=True))
+        if title and title.lower().endswith(" : amazon.com"):
+            title = title[:-len(" : amazon.com")].strip()
+    if title and title.lower() in {"amazon.com", "amazon"}:
+        title = None
+    if title and title.lower().startswith("amazon.com :"):
+        title = title.split(":", 1)[1].strip() or None
+
+    price = None
+    for selector in [
+        "span.a-price span.a-offscreen", "#priceblock_ourprice",
+        "#priceblock_dealprice", "#corePrice_feature_div span.a-offscreen",
+    ]:
+        el = soup.select_one(selector)
+        if el and _clean(el.get_text(" ", strip=True)):
+            price = _clean(el.get_text(" ", strip=True))
+            break
+    offers = structured.get("offers")
+    if not price and isinstance(offers, dict) and offers.get("price") is not None:
+        currency = offers.get("priceCurrency")
+        price = f"{currency} {offers['price']}" if currency else str(offers["price"])
+    elif not price and isinstance(offers, list):
+        first_offer = next((x for x in offers if isinstance(x, dict) and x.get("price") is not None), None)
+        if first_offer:
+            currency = first_offer.get("priceCurrency")
+            price = f"{currency} {first_offer['price']}" if currency else str(first_offer["price"])
+
+    rating = None
+    rating_el = soup.select_one("span.a-icon-alt")
+    if rating_el:
+        match = re.search(r"[\\d.]+\\s*out of 5", rating_el.get_text(" ", strip=True))
+        if match:
+            rating = match.group(0)
+    aggregate = structured.get("aggregateRating") or {}
+    if not rating and isinstance(aggregate, dict) and aggregate.get("ratingValue") is not None:
+        rating = str(aggregate["ratingValue"])
+
+    review_count = None
+    count_el = soup.select_one("#acrCustomerReviewText")
+    if count_el:
+        match = re.search(r"[\\d,]+", count_el.get_text(" ", strip=True))
+        if match:
+            review_count = match.group(0)
+    if not review_count and isinstance(aggregate, dict):
+        count = aggregate.get("reviewCount") or aggregate.get("ratingCount")
+        if count is not None:
+            review_count = str(count)
+
+    image_url = None
+    image_el = soup.select_one("#landingImage") or soup.select_one("#imgBlkFront")
+    if image_el:
+        image_url = image_el.get("data-old-hires") or image_el.get("src")
+        if not image_url and image_el.get("data-a-dynamic-image"):
+            try:
+                images = json.loads(image_el["data-a-dynamic-image"])
+                image_url = next(iter(images), None)
+            except (json.JSONDecodeError, TypeError):
+                pass
+    if not image_url:
+        image = structured.get("image")
+        image_url = image[0] if isinstance(image, list) and image else image if isinstance(image, str) else None
+
+    features = []
+    for li in soup.select("#feature-bullets ul li span.a-list-item"):
+        value = _clean(li.get_text(" ", strip=True))
+        if value and "asin" not in value.lower() and value not in features:
+            features.append(value)
+    if not features and structured.get("description"):
+        description = _clean(structured["description"])
+        if description:
+            features.append(description)
+    return Product(
+        asin=asin, url=url, title=title, price=price, rating=rating,
+        review_count=review_count, image_url=image_url, features=features[:8],
+    )
+
+
+def scrape_asin(asin, retries=3, headless=True):
+    """Read a product page, classify common failures, and retry transient errors."""
+    asin = str(asin).strip().upper()
+    url = f"{AMAZON_DOMAIN}/dp/{asin}"
+    if not re.fullmatch(r"[A-Z0-9]{10}", asin):
+        return Product(asin=asin, url=url, error="invalid_asin_format")
+    last_error = "unknown_scrape_error"
+
+    for attempt in range(1, max(1, retries) + 1):
+        browser = None
+        try:
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(headless=headless)
                 context = browser.new_context(
                     user_agent=random.choice(USER_AGENTS),
                     locale="en-US",
                     viewport={"width": 1366, "height": 900},
                 )
                 page = context.new_page()
-                page.goto(url, timeout=30000, wait_until="domcontentloaded")
-                # small human-like pause
-                time.sleep(random.uniform(1.5, 3.0))
+                response = page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                status = response.status if response else None
                 try:
-                    page.wait_for_selector("#productTitle", timeout=8000)
+                    page.wait_for_selector("#productTitle, script[type='application/ld+json']", timeout=7000)
                 except PWTimeout:
                     pass
-
+                page.wait_for_timeout(1000)
                 html = page.content()
+                final_url = page.url
+                context.close()
                 browser.close()
+                browser = None
 
-            if _looks_like_captcha(html):
+            if _looks_like_captcha(html) or "validatecaptcha" in final_url.lower():
                 last_error = "captcha_or_block"
-                time.sleep(random.uniform(3, 6))
-                continue
-
-            product = _parse_html(asin, url, html)
-            if product.title:
-                product.ok = True
-                return product
+            elif status in (404, 410):
+                last_error = f"http_{status}_not_found"
+            elif status in (429, 503):
+                last_error = f"http_{status}_rate_limited_or_blocked"
+            elif status and status >= 400:
+                last_error = f"http_{status}"
             else:
-                last_error = "title_not_found"
-                time.sleep(random.uniform(2, 4))
-                continue
+                product = _parse_html(asin, url, html)
+                if product.title:
+                    product.ok = True
+                    return product
+                lowered = (html or "").lower()
+                if any(term in lowered for term in ["currently unavailable", "product not found", "page not found"]):
+                    last_error = "product_unavailable_or_not_found"
+                else:
+                    last_error = "title_not_found_after_selector_and_jsonld_fallbacks"
 
-        except Exception as e:  # noqa: BLE001
-            last_error = str(e)
-            time.sleep(random.uniform(2, 4))
-            continue
+        except Exception as exc:
+            last_error = f"browser_error:{type(exc).__name__}:{str(exc)[:180]}"
+        finally:
+            if browser is not None:
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+
+        if attempt < max(1, retries):
+            time.sleep(min(2 * attempt, 5))
 
     return Product(asin=asin, url=url, ok=False, error=last_error)
 
 
-def _parse_html(asin: str, url: str, html: str) -> Product:
-    soup = BeautifulSoup(html, "html.parser")
-
-    title_el = soup.select_one("#productTitle")
-    title = _clean(title_el.get_text()) if title_el else None
-
-    # Price: try several common selectors, Amazon changes these often.
-    price = None
-    for sel in [
-        "span.a-price span.a-offscreen",
-        "#priceblock_ourprice",
-        "#priceblock_dealprice",
-        "#corePrice_feature_div span.a-offscreen",
-    ]:
-        el = soup.select_one(sel)
-        if el and el.get_text(strip=True):
-            price = _clean(el.get_text())
-            break
-
-    # Rating e.g. "4.5 out of 5 stars"
-    rating = None
-    rating_el = soup.select_one("span.a-icon-alt")
-    if rating_el:
-        m = re.search(r"[\d.]+ out of 5", rating_el.get_text())
-        if m:
-            rating = m.group(0)
-
-    # Review count
-    review_count = None
-    rc_el = soup.select_one("#acrCustomerReviewText")
-    if rc_el:
-        m = re.search(r"[\d,]+", rc_el.get_text())
-        if m:
-            review_count = m.group(0)
-
-    # Main image
-    image_url = None
-    img_el = soup.select_one("#landingImage") or soup.select_one("#imgBlkFront")
-    if img_el:
-        if img_el.get("data-old-hires"):
-            image_url = img_el["data-old-hires"]
-        elif img_el.get("data-a-dynamic-image"):
-            try:
-                dyn = json.loads(img_el["data-a-dynamic-image"])
-                if dyn:
-                    image_url = list(dyn.keys())[0]
-            except Exception:  # noqa: BLE001
-                pass
-        elif img_el.get("src"):
-            image_url = img_el["src"]
-
-    # Feature bullets
-    features = []
-    for li in soup.select("#feature-bullets ul li span.a-list-item"):
-        txt = _clean(li.get_text())
-        if txt and "asin" not in txt.lower():
-            features.append(txt)
-    features = features[:8]
-
-    return Product(
-        asin=asin,
-        url=url,
-        title=title,
-        price=price,
-        rating=rating,
-        review_count=review_count,
-        image_url=image_url,
-        features=features,
-    )
-
-
-def scrape_many(asins: List[str], delay_range=(4, 9)) -> List[Product]:
-    """Scrape a list of ASINs one-by-one with a random delay between
-    requests to look less bot-like and reduce block risk."""
+def scrape_many(asins, delay_range=(3, 6)):
     results = []
-    for i, asin in enumerate(asins):
+    for index, asin in enumerate(asins):
         results.append(scrape_asin(asin))
-        if i < len(asins) - 1:
+        if index < len(asins) - 1:
             time.sleep(random.uniform(*delay_range))
     return results
 
 
 if __name__ == "__main__":
     import sys
-
     test_asin = sys.argv[1] if len(sys.argv) > 1 else "B0CHWRXH8B"
-    p = scrape_asin(test_asin)
-    print(json.dumps(p.__dict__, indent=2, ensure_ascii=False))
+    print(json.dumps(scrape_asin(test_asin).__dict__, indent=2, ensure_ascii=False))
