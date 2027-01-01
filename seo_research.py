@@ -189,7 +189,7 @@ def audit_article(title, html, focus_keyword, job_type="single"):
     intro_text = _clean(intro.get_text(" ", strip=True)) if intro else ""
     intro_has_keyword = bool(keyword and re.search(re.escape(keyword), intro_text, re.IGNORECASE))
     warnings = []
-    has_faq = bool(re.search(r"\\b(?:faqs?|frequently asked questions)\\b", text, re.IGNORECASE))
+    has_faq = bool(re.search(r"\b(?:faqs?|frequently asked questions)\b", text, re.IGNORECASE))
 
     if not title_has_keyword:
         warnings.append("SEO title does not contain the exact focus keyword phrase.")
