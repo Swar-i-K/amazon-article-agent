@@ -20,6 +20,7 @@ from typing import List
 import requests
 
 from scraper import Product
+from seo_research import format_research_brief
 
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -297,7 +298,7 @@ def _extract_html(raw: str) -> str:
     return raw.strip()
 
 
-def generate_single_article(product: Product, focus_keyword: str) -> dict:
+def generate_single_article(product: Product, focus_keyword: str, seo_research: dict = None) -> dict:
     prompt = f"""
 You are an expert Amazon affiliate SEO content writer. Write a single-product
 review article in clean HTML (only the tags below — no <html>/<head>/<body>,
@@ -305,9 +306,16 @@ this will be pasted straight into WordPress).
 
 Focus keyword to rank for: "{focus_keyword}"
 
+{format_research_brief(seo_research)}
+
 {_product_block(product, "under review")}
 
 Requirements:
+- Satisfy the dominant search intent and answer the reader's main question early, preferably in the opening 100 words.
+- Use observed related queries only when relevant; do not force unrelated phrases.
+- Build useful, specific headings and FAQs from the actual search questions supplied.
+- Do not claim search volume, keyword difficulty, CPC, rankings, or trend data; none is supplied.
+- Avoid generic filler, repeated conclusions, and keyword stuffing.
 - Use ONLY the facts given above. Never invent a price, rating, or spec that
   wasn't provided. If price/rating is "Not available", write around it
   naturally (e.g. "check the current price on Amazon") instead of guessing.
@@ -332,7 +340,7 @@ Requirements:
     return {"title": title, "html": html}
 
 
-def generate_vs_article(products: List[Product], focus_keyword: str) -> dict:
+def generate_vs_article(products: List[Product], focus_keyword: str, seo_research: dict = None) -> dict:
     blocks = "\n\n".join(
         _product_block(p, f"{i+1}") for i, p in enumerate(products)
     )
@@ -348,7 +356,14 @@ You are an expert Amazon affiliate SEO content writer. Write a comparison
 
 Focus keyword to rank for: "{focus_keyword}"
 
+{format_research_brief(seo_research)}
+
 Requirements:
+- Satisfy the dominant search intent and explain the most useful comparison decision early.
+- Use observed related queries only when relevant; do not force unrelated phrases.
+- Build useful, specific headings and FAQs from the actual search questions supplied.
+- Do not claim search volume, keyword difficulty, CPC, rankings, or trend data; none is supplied.
+- Avoid generic filler, repeated conclusions, and keyword stuffing.
 - Use ONLY the facts given above for each product. Never invent a price,
   rating, or spec. If a field is "Not available", handle it gracefully in
   the text instead of guessing a number.
@@ -379,12 +394,12 @@ def _make_title(subject: str, focus_keyword: str, kind: str, count: int = 0) -> 
              "list": f"ranked top-{count} product roundup"}.get(kind, "product comparison")
     prompt = f"""
 Write ONE single SEO-optimized WordPress post title (plain text, no quotes,
-no HTML, max 65 characters) for a {label}
-article. Subject: {subject}. It must naturally include this focus keyword:
-"{focus_keyword}". Return only the title text, nothing else.
+no HTML, max 60 characters) for a {label}
+article. Subject: {subject}. It must include the exact focus keyword phrase naturally and preserve its wording:
+"{focus_keyword}". Keep the full title at or below 60 characters. Return only the title text, nothing else.
 """
     title = _chat(prompt, temperature=0.6, max_tokens=400).strip().strip('"').strip()
-    return title[:70]
+    return title[:60]
 
 
 # ---------------------------------------------------------------------------
@@ -433,21 +448,24 @@ _RULES = """Rules:
 - No markdown, no code fences. Return only the HTML requested, nothing else."""
 
 
-def _intro(products: List[Product], keyword: str, n: int) -> str:
+def _intro(products: List[Product], keyword: str, n: int, seo_research: dict = None) -> str:
     names = "; ".join(f"#{i}. {_short_name(p, 50)}" for i, p in enumerate(products, start=1))
     return _extract_html(_chat(f"""
 You are an expert Amazon affiliate SEO content writer. Write the introduction of a "{n} best" roundup article.
 Focus keyword: "{keyword}" (use it naturally in the first sentence).
+{format_research_brief(seo_research)}
 Products, in the author's order of preference: {names}
 Write exactly 2 short <p> paragraphs, about 90-110 words in total. Say the list is the author's own ranking,
 not a lab test or a sales ranking, and tell the reader what to look for when choosing.
 {_RULES}""", max_tokens=1500))
 
 
-def _product_section(p: Product, rank: int, n: int, keyword: str) -> str:
+def _product_section(p: Product, rank: int, n: int, keyword: str, seo_research: dict = None) -> str:
     body = _extract_html(_chat(f"""
 You are an expert Amazon affiliate SEO content writer. Write ONE section of a roundup article for product #{rank} of {n}.
 Focus keyword of the article (use it only if it fits naturally): "{keyword}"
+
+{format_research_brief(seo_research)}
 
 {_product_block(p, str(rank))}
 
@@ -462,11 +480,13 @@ Write exactly this HTML and nothing else:
     return head + body + link
 
 
-def _closing(products: List[Product], keyword: str, n: int) -> str:
+def _closing(products: List[Product], keyword: str, n: int, seo_research: dict = None) -> str:
     names = "; ".join(f"#{i}. {_short_name(p, 50)}" for i, p in enumerate(products, start=1))
     return _extract_html(_chat(f"""
 You are an expert Amazon affiliate SEO content writer. Write the end of a "{n} best" roundup article.
-Focus keyword: "{keyword}". Products: {names}
+Focus keyword: "{keyword}".
+{format_research_brief(seo_research)}
+Products: {names}
 Write exactly this HTML, about 300 words in total:
 <h2>How to Choose</h2> then 2 short <p> (about 120 words total) with practical buying criteria for this kind of product
 <h2>FAQs</h2> then 3 questions, each an <h3> followed by a <p> answer of at most 40 words, using the keyword and related phrases naturally
@@ -474,17 +494,17 @@ Write exactly this HTML, about 300 words in total:
 {_RULES}""", max_tokens=2500))
 
 
-def generate_list_article(products: List[Product], focus_keyword: str) -> dict:
+def generate_list_article(products: List[Product], focus_keyword: str, seo_research: dict = None) -> dict:
     """Roundup of 3-10 products, ranked in the order given. Returns {title, html, word_count}."""
     n = len(products)
     names = ", ".join(_short_name(p, 40) for p in products[:3])
     title = _make_title(f"{n} products including {names}", focus_keyword, kind="list", count=n)
 
-    parts = [_intro(products, focus_keyword, n), _quick_table(products)]
+    parts = [_intro(products, focus_keyword, n, seo_research), _quick_table(products)]
     for i, p in enumerate(products, start=1):
         print(f"    writing section {i}/{n}: {_short_name(p, 50)}")
-        parts.append(_product_section(p, i, n, focus_keyword))
-    parts.append(_closing(products, focus_keyword, n))
+        parts.append(_product_section(p, i, n, focus_keyword, seo_research))
+    parts.append(_closing(products, focus_keyword, n, seo_research))
     parts.append(f"<p><em>{DISCLOSURE}</em></p>")
 
     html = "\n".join(parts)
