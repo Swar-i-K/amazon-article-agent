@@ -107,8 +107,7 @@ For every valid row in `jobs.csv`, the agent independently:
 - The agent leaves those metrics blank unless a reliable data provider is added and actually returns them. It must never invent keyword metrics.
 - The focus keyword in `jobs.csv` remains the requested target. Related queries are supporting evidence, not an excuse to change the topic or force irrelevant phrases.
 - Search-provider failures are recorded in the report. They do not stop product research or article generation.
-- Amazon CAPTCHA or blocking can prevent product-page research. There is no Firecrawl or other scraping-service fallback. If Amazon blocks retrieval, provide verified facts for that ASIN in `manual_data.csv`; otherwise that ASIN fails with diagnostics in `run_summary.json`. Missing facts are never invented.
-- Firecrawl supports keyless scraping with usage limits. For higher/managed limits, add a repository Actions secret named `FIRECRAWL_API_KEY`. Firecrawl is not used by this repository and no Firecrawl secret is required.
+- Amazon CAPTCHA or blocking can prevent product-page research. The agent does not use third-party scraping services. If Amazon blocks retrieval, provide verified facts for that ASIN in `manual_data.csv`; otherwise that ASIN fails with diagnostics in `run_summary.json`. Missing facts are never invented.
 
 The workflow artifact now includes both generated Word documents and the corresponding `seo_research/*.json` reports.
 
