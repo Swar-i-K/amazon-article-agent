@@ -88,16 +88,28 @@ vs,budget blender comparison,B08P29T3WW;B0018UI4T6
 6. কাজ শেষ হয়ে গেলে GitHub Actions runner নিজে থেকেই বন্ধ হয়ে যাবে —
    কিছু বন্ধ করার দরকার নেই।
 
-## Independent product research
+## Independent SEO and product research
 
-This repository is a standalone article-writing agent. It does not read, download, or depend on facts, assets, or project folders from any video-generation repository.
+This repository is a standalone SEO research and article-writing agent. It does not read, download, call, or depend on any other agent, repository, project folder, facts file, or asset pipeline.
 
-For each ASIN in `jobs.csv`, the agent:
-1. Uses a matching row in this repository's `manual_data.csv` when you have supplied verified product information.
-2. Otherwise researches the product directly from its Amazon.com listing using this repository's Playwright scraper.
-3. Passes only the information it successfully retrieved to the article generator. Missing prices, ratings, review counts, images, or features are not invented.
+For every valid row in `jobs.csv`, the agent independently:
 
-The workflow does not require pre-created `facts.yaml` files or cross-repository access. Amazon may still block automated requests or show a CAPTCHA; those ASINs are recorded as failed in `run_summary.json`.
+1. **Researches US search language** using live Google US autocomplete, Bing US autosuggest, and Amazon US autocomplete.
+2. **Classifies search intent** for the supplied focus keyword and observed related queries (informational, commercial investigation, transactional, or navigational).
+3. **Collects buying questions and comparison phrases** from actual autocomplete responses to guide headings, FAQs, and useful article sections.
+4. **Saves a timestamped research report** in `seo_research/` and includes the research brief in the article-writing prompts.
+5. **Retrieves product facts independently** from this repository's verified `manual_data.csv` entries first, then its own Amazon.com Playwright scraper.
+6. **Generates the article** using only the retrieved product facts and relevant search evidence.
+
+### Important data-integrity limits
+
+- Autocomplete suggestions are observed search-language signals. They are **not** monthly search volume, keyword difficulty, CPC, traffic, ranking positions, or proof of search demand magnitude.
+- The agent leaves those metrics blank unless a reliable data provider is added and actually returns them. It must never invent keyword metrics.
+- The focus keyword in `jobs.csv` remains the requested target. Related queries are supporting evidence, not an excuse to change the topic or force irrelevant phrases.
+- Search-provider failures are recorded in the report. They do not stop product research or article generation.
+- Amazon CAPTCHA or blocking can still prevent product-page research. Failed ASINs are reported; missing facts are not invented.
+
+The workflow artifact now includes both generated Word documents and the corresponding `seo_research/*.json` reports.
 
 ## Manual product-data fallback (new)
 

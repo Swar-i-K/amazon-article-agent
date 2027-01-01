@@ -16,10 +16,12 @@ from datetime import datetime, timezone
 from scraper import Product, scrape_asin
 from llm_generator import generate_list_article, generate_single_article, generate_vs_article
 from doc_writer import html_to_docx, safe_filename
+from seo_research import audit_article, research_keyword
 
 JOBS_FILE = "jobs.csv"
 MANUAL_DATA_FILE = "manual_data.csv"
 OUTPUT_DIR = "output"
+SEO_RESEARCH_DIR = "seo_research"
 MAX_JOBS_PER_RUN = 10
 
 
@@ -97,6 +99,7 @@ def get_product(asin, manual_products):
 
 def run():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+    os.makedirs(SEO_RESEARCH_DIR, exist_ok=True)
 
     jobs = load_jobs()
     if not jobs:
@@ -136,6 +139,37 @@ def run():
             summary.append({"job": idx, "status": "skipped", "reason": "unknown_job_type"})
             continue
 
+        # Run standalone US keyword research once per article job.
+        # Search metrics are deliberately left unknown unless a source provides them.
+        try:
+            seo_research = research_keyword(keyword, market="US")
+            research_slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:48] or f"job-{idx}"
+            research_filename = f"{idx:02d}_{research_slug}.json"
+            research_path = os.path.join(SEO_RESEARCH_DIR, research_filename)
+            with open(research_path, "w", encoding="utf-8") as research_file:
+                json.dump(seo_research, research_file, indent=2, ensure_ascii=False)
+            print(
+                f"  SEO RESEARCH: {len(seo_research['observed_suggestions'])} observed suggestions "
+                f"from {', '.join(seo_research['sources_used']) or 'no sources'}."
+            )
+        except Exception as exc:
+            print(f"  SEO RESEARCH WARNING: {exc}")
+            seo_research = {
+                "seed_keyword": keyword,
+                "seed_intent": "mixed_or_unclear",
+                "observed_suggestions": [],
+                "question_queries": [],
+                "commercial_queries": [],
+                "sources_used": [],
+                "research_status": "failed",
+                "source_errors": [{"error": str(exc)[:240]}],
+                "metrics": {
+                    "search_volume": None, "keyword_difficulty": None, "cpc": None,
+                    "note": "No verified keyword metrics available; do not invent them."
+                }
+            }
+            research_filename = None
+
         products = []
         sources = {}
         for asin in asins:
@@ -162,15 +196,35 @@ def run():
 
         try:
             if job_type == "single":
-                article = generate_single_article(products[0], keyword)
+                article = generate_single_article(products[0], keyword, seo_research)
             elif job_type == "list":
-                article = generate_list_article(products, keyword)
+                article = generate_list_article(products, keyword, seo_research)
             else:
-                article = generate_vs_article(products, keyword)
+                article = generate_vs_article(products, keyword, seo_research)
         except Exception as e:
             print(f"  FAILED to generate article: {e}")
-            summary.append({"job": idx, "status": "failed", "reason": f"llm_error: {e}", "sources": sources})
+            summary.append({"job": idx, "status": "failed", "reason": f"llm_error: {e}", "sources": sources,
+                            "seo_research_file": research_filename})
             continue
+
+        # Audit on-page SEO and save the exact research + article QA record.
+        seo_audit = audit_article(article["title"], article["html"], keyword, job_type)
+        seo_research["article_audit"] = seo_audit
+        seo_research["seo_metadata"] = {
+            "title": seo_audit["seo_title"],
+            "meta_description_draft": seo_audit["meta_description_draft"],
+            "suggested_slug": seo_audit["suggested_slug"],
+        }
+        if not research_filename:
+            research_slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:48] or f"job-{idx}"
+            research_filename = f"{idx:02d}_{research_slug}.json"
+        research_path = os.path.join(SEO_RESEARCH_DIR, research_filename)
+        with open(research_path, "w", encoding="utf-8") as research_file:
+            json.dump(seo_research, research_file, indent=2, ensure_ascii=False)
+        if seo_audit["warnings"]:
+            print("  SEO QA WARNINGS: " + " | ".join(seo_audit["warnings"]))
+        else:
+            print("  SEO QA: no basic on-page warnings detected.")
 
         try:
             filename = safe_filename(article["title"], idx)
@@ -183,7 +237,8 @@ def run():
             success_count += 1
             summary.append({
                 "job": idx, "status": "success", "file": filename,
-                "title": article["title"], "sources": sources,
+                "title": article["title"], "sources": sources, "seo_research_file": research_filename,
+                "seo_audit": seo_audit,
                 **({"word_count": article["word_count"], "skipped_asins": skipped}
                    if job_type == "list" else {}),
             })

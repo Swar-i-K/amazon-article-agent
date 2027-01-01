@@ -46,5 +46,6 @@ jobs:
           name: generated-articles
           path: |
             output/*.docx
+            seo_research/*.json
             run_summary.json
           if-no-files-found: ignore
