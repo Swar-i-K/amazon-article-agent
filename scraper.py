@@ -100,6 +100,8 @@ def _parse_html(asin, url, html):
                 title = _clean(el["content"])
                 if title:
                     break
+    if not title and structured.get("name"):
+        title = _clean(structured.get("name"))
     if not title and soup.title:
         title = _clean(soup.title.get_text(" ", strip=True))
         if title and title.lower().endswith(" : amazon.com"):
