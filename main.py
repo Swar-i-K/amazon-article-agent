@@ -80,10 +80,10 @@ def load_jobs(path=JOBS_FILE):
 def load_manual_products(path=MANUAL_DATA_FILE):
     """Load optional, verified product facts. Empty/missing files mean no overrides."""
     products = {}
-    if not os.path.exists(path) or os.path.getsize(path) == 0:
-        print("  MANUAL DATA: no manual overrides; jobs.csv will use independent product research.")
-        return products
     try:
+        if not os.path.exists(path) or os.path.getsize(path) == 0:
+            print("  MANUAL DATA: no manual overrides; jobs.csv will use independent product research.")
+            return products
         with open(path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             required = {"asin", "title"}
