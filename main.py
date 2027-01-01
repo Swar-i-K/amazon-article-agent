@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timezone
 
 from scraper import Product, scrape_asin
-from llm_generator import generate_list_article, generate_single_article, generate_vs_article
+from llm_generator import generate_list_article, generate_single_article, generate_vs_article, get_provider_events
 from doc_writer import html_to_docx, safe_filename
 from seo_research import audit_article, research_keyword
 
@@ -128,8 +128,8 @@ def get_product(asin, manual_products):
         return manual_products[asin], "manual"
     product = scrape_asin(asin)
     if product.ok:
-        print(f"    INDEPENDENT AMAZON RESEARCH: {product.title[:60]}...")
-        return product, "scraped"
+        print(f"    PRODUCT RESEARCH SUCCEEDED via {product.source or 'amazon_scraper'}: {product.title[:60]}...")
+        return product, product.source or "scraped"
     print(f"    RESEARCH FAILED ({product.error}); no verified manual facts found for {asin}.")
     return product, "failed"
 
@@ -207,6 +207,8 @@ def run():
                 time.sleep(2)
 
         skipped_asins = [p.asin for p in products if not p.ok]
+        all_products = list(products)
+        product_diagnostics = {p.asin: (p.diagnostics or {"error": p.error}) for p in all_products}
         if job_type == "list":
             products = [p for p in products if p.ok]
             if len(products) < 3:
@@ -214,6 +216,7 @@ def run():
                     "job": idx, "line_number": job["line_number"], "status": "failed",
                     "reason": "insufficient_product_data", "asins": asins,
                     "skipped_asins": skipped_asins, "sources": sources,
+                    "product_diagnostics": product_diagnostics,
                     "seo_research_file": research_filename,
                 })
                 continue
@@ -222,10 +225,12 @@ def run():
                 "job": idx, "line_number": job["line_number"], "status": "failed",
                 "reason": "missing_product_data", "asins": asins,
                 "skipped_asins": skipped_asins, "sources": sources,
+                "product_diagnostics": product_diagnostics,
                 "seo_research_file": research_filename,
             })
             continue
 
+        provider_event_start = len(get_provider_events())
         try:
             if job_type == "single":
                 article = generate_single_article(products[0], keyword, seo_research)
@@ -256,6 +261,8 @@ def run():
             summary.append({
                 "job": idx, "line_number": job["line_number"], "status": "success",
                 "file": filename, "title": article["title"], "sources": sources,
+                "product_diagnostics": product_diagnostics,
+                "llm_provider_events": get_provider_events(provider_event_start),
                 "seo_research_file": research_filename, "seo_audit": seo_audit,
                 **({"word_count": article.get("word_count"), "skipped_asins": skipped_asins}
                    if job_type == "list" else {}),
@@ -266,6 +273,8 @@ def run():
             summary.append({
                 "job": idx, "line_number": job["line_number"], "status": "failed",
                 "reason": f"generation_or_save_error: {exc}", "sources": sources,
+                "product_diagnostics": product_diagnostics,
+                "llm_provider_events": get_provider_events(provider_event_start),
                 "seo_research_file": research_filename,
             })
 
