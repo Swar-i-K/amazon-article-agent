@@ -64,14 +64,23 @@ def _chat_groq(prompt: str, temperature: float, max_tokens: int) -> str:
     key = os.environ.get("GROQ_API_KEY")
     if not key:
         raise RuntimeError("GROQ_API_KEY is not configured")
+
+    # GPT-OSS spends part of its completion budget on reasoning. Keep that
+    # overhead small and reserve enough tokens for the visible answer.
+    is_gpt_oss = GROQ_MODEL.startswith("openai/gpt-oss-")
+    completion_budget = max(1200, max_tokens * 2)
     payload = {
         "model": GROQ_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "temperature": temperature,
-        "max_tokens": max_tokens,
+        "max_completion_tokens": completion_budget,
     }
+    if is_gpt_oss:
+        payload.update({"reasoning_effort": "low", "include_reasoning": False})
+
     last_error = None
-    # Keep retries short; if Groq is rate-limited, move on to the fallback providers.
+    # Retry transient HTTP failures and empty generations. An empty GPT-OSS
+    # answer is often a sign that reasoning consumed the available token budget.
     for attempt in range(2):
         try:
             data = _post_json(
@@ -79,10 +88,32 @@ def _chat_groq(prompt: str, temperature: float, max_tokens: int) -> str:
                 {"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                 payload,
             )
-            content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
-            if content.strip():
+            choices = data.get("choices") or []
+            choice = choices[0] if choices else {}
+            message = choice.get("message") or {}
+            content = message.get("content") or ""
+            if isinstance(content, str) and content.strip():
                 return content.strip()
-            raise RuntimeError("Groq returned an empty response")
+
+            finish_reason = choice.get("finish_reason") or "unknown"
+            usage = data.get("usage") or {}
+            diagnostic = (
+                f"Groq returned an empty response "
+                f"(finish_reason={finish_reason}, "
+                f"completion_tokens={usage.get('completion_tokens', 'unknown')}, "
+                f"message_fields={','.join(sorted(message.keys())) or 'none'}, "
+                f"reasoning_chars={len(message.get('reasoning') or '')})."
+            )
+            last_error = RuntimeError(diagnostic)
+            if attempt == 0:
+                payload["max_completion_tokens"] = min(completion_budget * 2, 12000)
+                print(
+                    "    Groq returned no visible text "
+                    f"(finish_reason={finish_reason}); retrying with "
+                    f"{payload['max_completion_tokens']} completion tokens."
+                )
+                continue
+            break
         except Exception as exc:
             last_error = exc
             status = getattr(getattr(exc, "response", None), "status_code", None)
