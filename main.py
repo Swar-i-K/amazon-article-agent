@@ -213,7 +213,7 @@ def run():
             product, source = get_product(asin, manual_products, product_cache)
             products.append(product)
             sources[asin] = source
-            if source in {"scraped", "amazon_playwright", "firecrawl"}:
+            if source in {"scraped", "amazon_playwright"}:
                 time.sleep(2)
 
         skipped_asins = [p.asin for p in products if not p.ok]
