@@ -229,7 +229,7 @@ def audit_article(title, html, focus_keyword, job_type="single"):
             "title_contains_focus_keyword": title_has_keyword,
             "opening_paragraph_contains_focus_keyword": intro_has_keyword,
             "exactly_one_h1": h1_count == 1,
-            "has_faq_section": bool(re.search(r"\bFAQs?\b", text, re.IGNORECASE)),
+            "has_faq_section": has_faq,
         },
         "warnings": warnings,
     }
