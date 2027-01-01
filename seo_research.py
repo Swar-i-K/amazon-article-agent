@@ -189,6 +189,7 @@ def audit_article(title, html, focus_keyword, job_type="single"):
     intro_text = _clean(intro.get_text(" ", strip=True)) if intro else ""
     intro_has_keyword = bool(keyword and re.search(re.escape(keyword), intro_text, re.IGNORECASE))
     warnings = []
+    has_faq = bool(re.search(r"\b(?:faqs?|frequently asked questions)\b", text, re.IGNORECASE))
 
     if not title_has_keyword:
         warnings.append("SEO title does not contain the exact focus keyword phrase.")
@@ -200,6 +201,8 @@ def audit_article(title, html, focus_keyword, job_type="single"):
         warnings.append("Add more useful H2 sections to improve content structure.")
     if not intro_has_keyword:
         warnings.append("Opening paragraph does not contain the focus keyword.")
+    if not has_faq:
+        warnings.append("No FAQ section detected; add a clearly labelled FAQs or Frequently Asked Questions section.")
     if job_type in ("single", "vs") and len(words) < 800:
         warnings.append(f"Article is short ({len(words)} words); review depth against search intent.")
     if keyword and len(words) and keyword_count / len(words) > 0.025:
@@ -226,7 +229,7 @@ def audit_article(title, html, focus_keyword, job_type="single"):
             "title_contains_focus_keyword": title_has_keyword,
             "opening_paragraph_contains_focus_keyword": intro_has_keyword,
             "exactly_one_h1": h1_count == 1,
-            "has_faq_section": bool(re.search(r"\bFAQs?\b", text, re.IGNORECASE)),
+            "has_faq_section": has_faq,
         },
         "warnings": warnings,
     }

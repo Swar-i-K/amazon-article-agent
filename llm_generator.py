@@ -46,6 +46,12 @@ ANTHROPIC_MODEL = os.environ.get("ANTHROPIC_MODEL", "claude-3-7-sonnet-latest")
 # Optional model overrides use the matching *_MODEL environment variable.
 SHOW_PRICE_AND_RATING = True
 ASSOCIATE_TAG_ENV = "AMAZON_ASSOCIATE_TAG"
+_PROVIDER_EVENTS = []
+
+
+def get_provider_events(start_index=0):
+    """Return provider health events recorded since start_index."""
+    return list(_PROVIDER_EVENTS[start_index:])
 
 
 def _post_json(url: str, headers: dict, payload: dict) -> dict:
@@ -265,13 +271,26 @@ def _chat(prompt: str, temperature: float = 0.7, max_tokens: int = 2500) -> str:
         try:
             print(f"    Trying {name}...")
             result = call(prompt, temperature, max_tokens)
+            _PROVIDER_EVENTS.append({"provider": name, "status": "success"})
             print(f"    Generated successfully with {name}.")
             return result
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             detail = f"HTTP {status}" if status else str(exc)
+            if status == 402:
+                category = "billing_or_payment_required"
+            elif status == 429:
+                category = "rate_limited"
+            elif status in (401, 403):
+                category = "authentication_or_permission"
+            else:
+                category = "provider_error"
+            _PROVIDER_EVENTS.append({
+                "provider": name, "status": "failed", "http_status": status,
+                "category": category, "detail": str(exc)[:240],
+            })
             failures.append(f"{name}: {detail}")
-            print(f"    {name} failed ({detail}); trying next provider.")
+            print(f"    {name} failed ({detail}; {category}); trying next provider.")
     raise RuntimeError("All configured LLM providers failed. " + " | ".join(failures))
 
 
@@ -389,6 +408,14 @@ Requirements:
     return {"title": title, "html": html}
 
 
+def _truncate_title_words(value: str, limit: int = 60) -> str:
+    value = re.sub(r"\s+", " ", value or "").strip()
+    if len(value) <= limit:
+        return value
+    shortened = value[:limit].rsplit(" ", 1)[0].rstrip(" .:-")
+    return shortened or value[:limit].rstrip(" .:-")
+
+
 def _make_title(subject: str, focus_keyword: str, kind: str, count: int = 0) -> str:
     label = {"single": "single-product review", "vs": "product comparison",
              "list": f"ranked top-{count} product roundup"}.get(kind, "product comparison")
@@ -398,8 +425,15 @@ no HTML, max 60 characters) for a {label}
 article. Subject: {subject}. It must include the exact focus keyword phrase naturally and preserve its wording:
 "{focus_keyword}". Keep the full title at or below 60 characters. Return only the title text, nothing else.
 """
-    title = _chat(prompt, temperature=0.6, max_tokens=400).strip().strip('"').strip()
-    return title[:60]
+    title = _chat(prompt, temperature=0.6, max_tokens=400).strip()
+    title = re.sub(r"^\s*[\x60'\"“”]+|[\x60'\"“”]+\s*$", "", title)
+    title = re.sub(r"^\s*(title|seo title)\s*:\s*", "", title, flags=re.IGNORECASE)
+    title = _truncate_title_words(re.sub(r"\s+", " ", title).strip(" .:-"))
+    keyword = re.sub(r"\s+", " ", focus_keyword or "").strip()
+    if keyword and keyword.casefold() not in title.casefold():
+        title = f"{keyword} Review" if len(keyword) + len(" Review") <= 60 else keyword
+        title = _truncate_title_words(title)
+    return title or "Product Review"
 
 
 # ---------------------------------------------------------------------------

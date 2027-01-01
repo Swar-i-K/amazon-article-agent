@@ -22,7 +22,9 @@ from docx.shared import Inches
 def safe_filename(title: str, idx: int) -> str:
     name = re.sub(r"[^\w\s-]", "", title or "").strip()
     name = re.sub(r"\s+", "_", name)
-    name = name[:60] or f"article_{idx}"
+    if len(name) > 60:
+        name = name[:60].rsplit("_", 1)[0].rstrip("_")
+    name = name or f"article_{idx}"
     return f"{idx:02d}_{name}.docx"
 
 

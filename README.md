@@ -98,7 +98,7 @@ For every valid row in `jobs.csv`, the agent independently:
 2. **Classifies search intent** for the supplied focus keyword and observed related queries (informational, commercial investigation, transactional, or navigational).
 3. **Collects buying questions and comparison phrases** from actual autocomplete responses to guide headings, FAQs, and useful article sections.
 4. **Saves a timestamped research report** in `seo_research/` and includes the research brief in the article-writing prompts.
-5. **Retrieves product facts independently** from this repository's optional verified `manual_data.csv` overrides when present; otherwise it uses its own Amazon.com Playwright scraper. `jobs.csv` alone defines the jobs and ASINs to process.
+5. **Retrieves product facts independently** from optional verified `manual_data.csv` overrides when present; otherwise it tries its own Amazon Playwright scraper and then Firecrawl's `/v2/scrape` endpoint. `jobs.csv` alone defines the jobs and ASINs to process. Repeated ASINs are cached within the run.
 6. **Generates the article** using only the retrieved product facts and relevant search evidence.
 
 ### Important data-integrity limits
@@ -107,7 +107,8 @@ For every valid row in `jobs.csv`, the agent independently:
 - The agent leaves those metrics blank unless a reliable data provider is added and actually returns them. It must never invent keyword metrics.
 - The focus keyword in `jobs.csv` remains the requested target. Related queries are supporting evidence, not an excuse to change the topic or force irrelevant phrases.
 - Search-provider failures are recorded in the report. They do not stop product research or article generation.
-- Amazon CAPTCHA or blocking can still prevent product-page research. Failed ASINs are reported; missing facts are not invented.
+- Amazon CAPTCHA or blocking can still prevent product-page research. Firecrawl is attempted as a second route; it can also fail or be rate-limited. Failed ASINs include provider diagnostics in `run_summary.json`; missing facts are never invented.
+- Firecrawl supports keyless scraping with usage limits. For higher/managed limits, add a repository Actions secret named `FIRECRAWL_API_KEY`. The workflow passes it automatically; no code change is needed. If unset, the agent makes a keyless request. You can disable the fallback by setting `FIRECRAWL_ENABLED=false` in the workflow environment.
 
 The workflow artifact now includes both generated Word documents and the corresponding `seo_research/*.json` reports.
 
@@ -117,7 +118,7 @@ The workflow artifact now includes both generated Word documents and the corresp
 
 - Add one row per ASIN you want to provide manually.
 - If an ASIN exists in `manual_data.csv`, the agent uses that row and does not request that ASIN from Amazon.
-- If there is no manual row, the agent tries the Amazon scraper as before.
+- If there is no manual row, the agent tries Amazon Playwright first, then Firecrawl when Amazon retrieval fails.
 - A manual row must include the exact 10-character ASIN and product title. Other fields are optional.
 - Separate multiple feature bullets with a pipe character (`|`).
 - Enter only facts verified from the actual Amazon listing or another reliable product source. Leave unknown fields blank; the article writer is instructed not to invent missing prices, ratings, counts or specifications.
@@ -136,7 +137,7 @@ B01728NLRG,"Exact product title from listing",$29.99,4.5,1200,https://example.co
 
 You can manually enter only the ASIN and title; price, rating, review count, image and features can stay blank. Without at least a verified title, the agent will not use the row.
 
-**Batch status is strict:** the run summary reports successful, failed, invalid, and skipped jobs. GitHub Actions exits with an error if any requested job fails, is invalid, is skipped by the run limit, or if zero articles are generated. Successfully generated documents are still uploaded because the artifact step runs even after a failure. A green run therefore means every requested job completed.
+**Batch status is strict:** the run summary reports successful, failed, invalid, and skipped jobs, product-source diagnostics, and AI-provider failures (including billing, authentication, and rate-limit categories). GitHub Actions exits with an error if any requested job fails, is invalid, is skipped by the run limit, or if zero articles are generated. Successfully generated documents are still uploaded because the artifact step runs even after a failure. A green run therefore means every requested job completed.
 
 ## যদি কোনো ASIN বার বার ফেইল হয়
 - সেই ASIN-টার Amazon পেজ ব্রাউজারে খুলে দেখো এটা এখনো available কিনা।
@@ -149,7 +150,7 @@ You can manually enter only the ASIN and title; price, rating, review count, ima
 amazon-article-agent/
 ├── .github/workflows/generate-articles.yml  ← GitHub Actions workflow (manual trigger)
 ├── jobs.csv            ← তুমি এডিট করবে প্রতিদিন
-├── scraper.py           ← Amazon থেকে ডেটা আনে (Playwright)
+├── scraper.py           ← Amazon Playwright + Firecrawl fallback
 ├── llm_generator.py     ← Groq দিয়ে আর্টিকেল লেখে
 ├── doc_writer.py         ← আর্টিকেলকে .docx ফাইলে কনভার্ট করে
 ├── main.py               ← সব একসাথে চালায়

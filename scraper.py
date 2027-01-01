@@ -5,6 +5,7 @@ Amazon may block automated access. This module reports the observed failure
 instead of claiming to bypass CAPTCHAs or fabricating product information.
 """
 import json
+import os
 import random
 import re
 import time
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Optional, List
 from urllib.parse import urlparse
 
+import requests
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
@@ -35,6 +37,8 @@ class Product:
     url: str = ""
     ok: bool = False
     error: Optional[str] = None
+    source: Optional[str] = None
+    diagnostics: dict = field(default_factory=dict)
 
 
 def _clean(value):
@@ -179,13 +183,83 @@ def _parse_html(asin, url, html):
     )
 
 
-def scrape_asin(asin, retries=3, headless=True):
-    """Read a product page, classify common failures, and retry transient errors."""
+
+def _firecrawl_scrape_asin(asin, url):
+    """Fallback to Firecrawl v2; keyless mode is supported with usage limits."""
+    if os.environ.get("FIRECRAWL_ENABLED", "true").strip().lower() in {"0", "false", "no"}:
+        return Product(asin=asin, url=url, error="firecrawl_disabled",
+                       source="firecrawl", diagnostics={"provider": "firecrawl", "status": "disabled"})
+    headers = {"Content-Type": "application/json"}
+    api_key = os.environ.get("FIRECRAWL_API_KEY", "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    payload = {
+        "url": url, "formats": ["html", "rawHtml"], "onlyMainContent": False,
+        "waitFor": 1200, "timeout": 30000, "maxAge": 0,
+    }
+    try:
+        response = requests.post("https://api.firecrawl.dev/v2/scrape",
+                                 headers=headers, json=payload, timeout=45)
+        status = response.status_code
+        if status >= 400:
+            return Product(asin=asin, url=url, error=f"firecrawl_http_{status}",
+                           source="firecrawl",
+                           diagnostics={"provider": "firecrawl", "http_status": status,
+                                        "response_excerpt": _clean(response.text)[:300]})
+        result = response.json()
+        if not result.get("success"):
+            return Product(asin=asin, url=url, error="firecrawl_unsuccessful_response",
+                           source="firecrawl",
+                           diagnostics={"provider": "firecrawl", "response": str(result)[:300]})
+        data = result.get("data") or {}
+        metadata = data.get("metadata") or {}
+        html = data.get("rawHtml") or data.get("html") or ""
+        if not html:
+            return Product(asin=asin, url=url, error="firecrawl_returned_no_html",
+                           source="firecrawl", diagnostics={"provider": "firecrawl", "metadata": metadata})
+        product = _parse_html(asin, url, html)
+        if not product.title:
+            candidate = _clean(metadata.get("title"))
+            if candidate and candidate.lower() not in {"amazon.com", "amazon"}:
+                product.title = candidate
+        final_url = _clean(metadata.get("url") or metadata.get("sourceURL") or "")
+        asin_in_page = asin.lower() in html.lower()
+        final_url_matches = f"/dp/{asin.lower()}" in final_url.lower() if final_url else False
+        diag = {
+            "provider": "firecrawl", "http_status": status,
+            "final_url": final_url or None, "page_title": metadata.get("title"),
+            "status_code": metadata.get("statusCode"),
+            "credits_used": (result.get("metadata") or {}).get("creditsUsed"),
+        }
+        if not (asin_in_page or final_url_matches):
+            product.title = None
+            product.error = "firecrawl_page_did_not_confirm_requested_asin"
+        elif not product.title:
+            product.error = "firecrawl_title_not_found"
+        else:
+            product.ok = True
+            product.source = "firecrawl"
+            product.diagnostics = diag
+            return product
+        product.source = "firecrawl"
+        product.diagnostics = diag
+        return product
+    except requests.RequestException as exc:
+        return Product(asin=asin, url=url, error=f"firecrawl_request_error:{type(exc).__name__}",
+                       source="firecrawl", diagnostics={"provider": "firecrawl", "error": str(exc)[:240]})
+    except (ValueError, TypeError, KeyError) as exc:
+        return Product(asin=asin, url=url, error=f"firecrawl_parse_error:{type(exc).__name__}",
+                       source="firecrawl", diagnostics={"provider": "firecrawl", "error": str(exc)[:240]})
+
+
+def scrape_asin(asin, retries=2, headless=True):
+    """Read Amazon first, then Firecrawl; retain structured failure diagnostics."""
     asin = str(asin).strip().upper()
     url = f"{AMAZON_DOMAIN}/dp/{asin}"
     if not re.fullmatch(r"[A-Z0-9]{10}", asin):
         return Product(asin=asin, url=url, error="invalid_asin_format")
     last_error = "unknown_scrape_error"
+    attempts = []
 
     for attempt in range(1, max(1, retries) + 1):
         browser = None
@@ -207,6 +281,11 @@ def scrape_asin(asin, retries=3, headless=True):
                 page.wait_for_timeout(1000)
                 html = page.content()
                 final_url = page.url
+                page_title = page.title()
+                try:
+                    body_excerpt = _clean(page.locator("body").inner_text(timeout=3000))[:320]
+                except Exception:
+                    body_excerpt = ""
                 context.close()
                 browser.close()
                 browser = None
@@ -223,26 +302,53 @@ def scrape_asin(asin, retries=3, headless=True):
                 product = _parse_html(asin, url, html)
                 if product.title:
                     product.ok = True
+                    product.source = "amazon_playwright"
+                    product.diagnostics = {
+                        "provider": "amazon_playwright", "http_status": status,
+                        "final_url": final_url, "page_title": page_title,
+                        "attempts": attempts,
+                    }
                     return product
                 lowered = (html or "").lower()
-                if any(term in lowered for term in ["currently unavailable", "product not found", "page not found"]):
-                    last_error = "product_unavailable_or_not_found"
-                else:
-                    last_error = "title_not_found_after_selector_and_jsonld_fallbacks"
-
+                last_error = (
+                    "product_unavailable_or_not_found"
+                    if any(term in lowered for term in ["currently unavailable", "product not found", "page not found"])
+                    else "title_not_found_after_selector_and_jsonld_fallbacks"
+                )
+            attempts.append({
+                "provider": "amazon_playwright", "attempt": attempt,
+                "http_status": status, "final_url": final_url,
+                "page_title": page_title, "body_excerpt": body_excerpt,
+                "classification": last_error,
+            })
         except Exception as exc:
             last_error = f"browser_error:{type(exc).__name__}:{str(exc)[:180]}"
+            attempts.append({
+                "provider": "amazon_playwright", "attempt": attempt,
+                "classification": last_error,
+            })
         finally:
             if browser is not None:
                 try:
                     browser.close()
                 except Exception:
                     pass
-
         if attempt < max(1, retries):
             time.sleep(min(2 * attempt, 5))
 
-    return Product(asin=asin, url=url, ok=False, error=last_error)
+    print(f"    AMAZON SCRAPER DIAGNOSTICS {asin}: {json.dumps(attempts, ensure_ascii=False)[:1200]}")
+    fallback = _firecrawl_scrape_asin(asin, url)
+    fallback.diagnostics = {
+        **(fallback.diagnostics or {}),
+        "amazon_attempts": attempts,
+        "amazon_last_error": last_error,
+    }
+    if fallback.ok:
+        print(f"    FIRECRAWL FALLBACK SUCCEEDED for {asin}: {fallback.title[:90]}")
+        return fallback
+    fallback.error = f"amazon:{last_error};{fallback.error or 'firecrawl_failed'}"
+    print(f"    FIRECRAWL FALLBACK FAILED for {asin}: {fallback.error}; diagnostics={json.dumps(fallback.diagnostics, ensure_ascii=False)[:1000]}")
+    return fallback
 
 
 def scrape_many(asins, delay_range=(3, 6)):
