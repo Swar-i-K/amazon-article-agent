@@ -40,7 +40,7 @@ class Product:
 def _clean(value):
     if value is None:
         return None
-    value = re.sub(r"\\s+", " ", str(value)).strip()
+    value = re.sub(r"\s+", " ", str(value)).strip()
     return value or None
 
 
@@ -131,7 +131,7 @@ def _parse_html(asin, url, html):
     rating = None
     rating_el = soup.select_one("span.a-icon-alt")
     if rating_el:
-        match = re.search(r"[\\d.]+\\s*out of 5", rating_el.get_text(" ", strip=True))
+        match = re.search(r"[\d.]+\s*out of 5", rating_el.get_text(" ", strip=True))
         if match:
             rating = match.group(0)
     aggregate = structured.get("aggregateRating") or {}
@@ -141,7 +141,7 @@ def _parse_html(asin, url, html):
     review_count = None
     count_el = soup.select_one("#acrCustomerReviewText")
     if count_el:
-        match = re.search(r"[\\d,]+", count_el.get_text(" ", strip=True))
+        match = re.search(r"[\d,]+", count_el.get_text(" ", strip=True))
         if match:
             review_count = match.group(0)
     if not review_count and isinstance(aggregate, dict):
