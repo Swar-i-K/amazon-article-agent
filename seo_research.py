@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 
 import requests
+from bs4 import BeautifulSoup
 
 TIMEOUT = 8
 HEADERS = {
@@ -169,6 +170,65 @@ def research_keyword(seed, market="US"):
             "signals_found" if observations else
             "partial" if errors else "no_suggestions"
         ),
+    }
+
+
+
+def audit_article(title, html, focus_keyword, job_type="single"):
+    """Create a transparent on-page SEO checklist; warnings never fabricate facts."""
+    soup = BeautifulSoup(html or "", "html.parser")
+    text = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True)).strip()
+    words = re.findall(r"\\b[\\w'-]+\\b", text)
+    keyword = _clean(focus_keyword)
+    keyword_count = len(re.findall(re.escape(keyword), text, flags=re.IGNORECASE)) if keyword else 0
+    title_has_keyword = bool(keyword and re.search(re.escape(keyword), title or "", re.IGNORECASE))
+    h1_count = len(soup.find_all("h1"))
+    h2_count = len(soup.find_all("h2"))
+    h3_count = len(soup.find_all("h3"))
+    intro = soup.find("p")
+    intro_text = _clean(intro.get_text(" ", strip=True)) if intro else ""
+    intro_has_keyword = bool(keyword and re.search(re.escape(keyword), intro_text, re.IGNORECASE))
+    warnings = []
+
+    if not title_has_keyword:
+        warnings.append("SEO title does not contain the exact focus keyword phrase.")
+    if len(title or "") > 60:
+        warnings.append("SEO title exceeds 60 characters.")
+    if h1_count != 1:
+        warnings.append(f"Expected exactly one H1; found {h1_count}.")
+    if h2_count < 3:
+        warnings.append("Add more useful H2 sections to improve content structure.")
+    if not intro_has_keyword:
+        warnings.append("Opening paragraph does not contain the focus keyword.")
+    if job_type in ("single", "vs") and len(words) < 800:
+        warnings.append(f"Article is short ({len(words)} words); review depth against search intent.")
+    if keyword and len(words) and keyword_count / len(words) > 0.025:
+        warnings.append("Focus keyword repetition may be excessive; review for natural language.")
+
+    meta_source = intro_text or text
+    if keyword and keyword.lower() not in meta_source.lower():
+        meta_source = f"{keyword} — {meta_source}"
+    meta_description = meta_source[:157].rsplit(" ", 1)[0].rstrip(" ,;:-") if len(meta_source) > 160 else meta_source
+    slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:70]
+
+    return {
+        "focus_keyword": keyword,
+        "seo_title": title or "",
+        "seo_title_length": len(title or ""),
+        "meta_description_draft": meta_description,
+        "meta_description_length": len(meta_description),
+        "suggested_slug": slug,
+        "word_count": len(words),
+        "focus_keyword_occurrences": keyword_count,
+        "focus_keyword_density_percent": round(keyword_count / len(words) * 100, 2) if words else 0,
+        "heading_counts": {"h1": h1_count, "h2": h2_count, "h3": h3_count},
+        "checks": {
+            "title_contains_focus_keyword": title_has_keyword,
+            "opening_paragraph_contains_focus_keyword": intro_has_keyword,
+            "exactly_one_h1": h1_count == 1,
+            "has_faq_section": bool(re.search(r"\\bFAQs?\\b", text, re.IGNORECASE)),
+        },
+        "warnings": warnings,
     }
 
 
