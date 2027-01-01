@@ -11,7 +11,6 @@ import os
 import re
 import sys
 import time
-from pathlib import Path
 from datetime import datetime, timezone
 
 from scraper import Product, scrape_asin
