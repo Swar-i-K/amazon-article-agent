@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch, Mock
 
-from main import load_jobs, load_manual_products
-from scraper import _parse_html, _firecrawl_scrape_asin
+from main import load_jobs, load_manual_products, get_product
+from scraper import Product, _parse_html, _firecrawl_scrape_asin
 
 
 class JobQueueTests(unittest.TestCase):
@@ -73,6 +73,23 @@ class AmazonParserTests(unittest.TestCase):
         product = _parse_html("B07B8GX69W", "https://www.amazon.com/dp/B07B8GX69W", html)
         self.assertEqual(product.title, "Example Product")
 
+
+
+    @patch("main.scrape_asin")
+    def test_product_results_are_cached_across_jobs(self, scrape):
+        product = Product(
+            asin="B07B8GX69W", title="Cached Product",
+            url="https://www.amazon.com/dp/B07B8GX69W",
+            ok=True, source="firecrawl",
+        )
+        scrape.return_value = product
+        cache = {}
+        first, first_source = get_product("B07B8GX69W", {}, cache)
+        second, second_source = get_product("B07B8GX69W", {}, cache)
+        self.assertIs(first, second)
+        self.assertEqual(first_source, "firecrawl")
+        self.assertEqual(second_source, "firecrawl")
+        scrape.assert_called_once()
 
 
 class FirecrawlFallbackTests(unittest.TestCase):
