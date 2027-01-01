@@ -3,9 +3,10 @@ import json
 import os
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 
 from main import load_jobs, load_manual_products
-from scraper import _parse_html
+from scraper import _parse_html, _firecrawl_scrape_asin
 
 
 class JobQueueTests(unittest.TestCase):
@@ -71,6 +72,65 @@ class AmazonParserTests(unittest.TestCase):
         html = '<html><body><span id="productTitle">  Example Product  </span></body></html>'
         product = _parse_html("B07B8GX69W", "https://www.amazon.com/dp/B07B8GX69W", html)
         self.assertEqual(product.title, "Example Product")
+
+
+
+class FirecrawlFallbackTests(unittest.TestCase):
+    @patch("scraper.requests.post")
+    def test_firecrawl_fallback_parses_confirmed_product_page_without_key(self, post):
+        asin = "B07B8GX69W"
+        html = f"""
+        <html><head>
+        <script type="application/ld+json">
+        {{
+          "@context": "https://schema.org/",
+          "@type": "Product",
+          "name": "Verified Firecrawl Product",
+          "image": ["https://example.com/item.jpg"],
+          "description": "A verified product description.",
+          "offers": {{"@type": "Offer", "price": "39.99", "priceCurrency": "USD"}}
+        }}
+        </script>
+        </head><body><div>ASIN {asin}</div></body></html>
+        """
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            "success": True,
+            "data": {
+                "rawHtml": html,
+                "metadata": {
+                    "url": f"https://www.amazon.com/dp/{asin}",
+                    "title": "Verified Firecrawl Product",
+                    "statusCode": 200,
+                },
+            },
+            "metadata": {"creditsUsed": 1},
+        }
+        post.return_value = response
+        with patch.dict("os.environ", {"FIRECRAWL_API_KEY": ""}, clear=False):
+            product = _firecrawl_scrape_asin(asin, f"https://www.amazon.com/dp/{asin}")
+        self.assertTrue(product.ok)
+        self.assertEqual(product.source, "firecrawl")
+        self.assertEqual(product.title, "Verified Firecrawl Product")
+        self.assertEqual(product.price, "USD 39.99")
+        self.assertNotIn("Authorization", post.call_args.kwargs["headers"])
+
+    @patch("scraper.requests.post")
+    def test_firecrawl_rejects_page_that_does_not_confirm_asin(self, post):
+        response = Mock()
+        response.status_code = 200
+        response.json.return_value = {
+            "success": True,
+            "data": {
+                "html": "<html><head><title>Generic Amazon</title></head><body>Welcome</body></html>",
+                "metadata": {"url": "https://www.amazon.com/", "title": "Amazon"},
+            },
+        }
+        post.return_value = response
+        product = _firecrawl_scrape_asin("B07B8GX69W", "https://www.amazon.com/dp/B07B8GX69W")
+        self.assertFalse(product.ok)
+        self.assertEqual(product.error, "firecrawl_page_did_not_confirm_requested_asin")
 
 
 if __name__ == "__main__":
