@@ -104,7 +104,7 @@ def load_manual_products(path=MANUAL_DATA_FILE):
                 raw_features = (row.get("features") or "").strip()
                 features = [x.strip() for x in raw_features.split("|") if x.strip()]
                 url = (row.get("url") or "").strip() or f"https://www.amazon.com/dp/{asin}"
-                if not re.match(r"^https://(www\\.)?amazon\\.com/", url, re.I):
+                if not re.match(r"^https://(www\.)?amazon\.com/", url, re.I):
                     print(f"  MANUAL DATA WARNING: {asin} URL must be an Amazon.com URL; using its ASIN URL.")
                     url = f"https://www.amazon.com/dp/{asin}"
                 products[asin] = Product(
@@ -168,7 +168,7 @@ def run():
 
     for idx, job in enumerate(jobs, start=1):
         job_type, keyword, asins = job["type"], job["focus_keyword"], job["asins"]
-        print(f"\\n=== Job {idx}/{len(jobs)} (CSV line {job['line_number']}): {job_type} '{keyword}' {asins} ===")
+        print(f"\n=== Job {idx}/{len(jobs)} (CSV line {job['line_number']}): {job_type} '{keyword}' {asins} ===")
         if job["validation_errors"]:
             summary.append({
                 "job": idx, "line_number": job["line_number"], "status": "invalid",
@@ -270,12 +270,12 @@ def run():
             })
 
     payload = _write_summary(summary)
-    print("\\n=== RUN SUMMARY ===")
+    print("\n=== RUN SUMMARY ===")
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     if payload["failed_count"] or payload["skipped_count"] or payload["success_count"] == 0:
-        print("\\nERROR: One or more jobs did not complete. Successful documents remain available as artifacts.")
+        print("\nERROR: One or more jobs did not complete. Successful documents remain available as artifacts.")
         return 1
-    print(f"\\nSUCCESS: all {payload['success_count']} job(s) generated.")
+    print(f"\nSUCCESS: all {payload['success_count']} job(s) generated.")
     return 0
 
 
