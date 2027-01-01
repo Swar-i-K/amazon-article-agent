@@ -1,0 +1,77 @@
+import csv
+import json
+import os
+import tempfile
+import unittest
+
+from main import load_jobs, load_manual_products
+from scraper import _parse_html
+
+
+class JobQueueTests(unittest.TestCase):
+    def test_jobs_csv_is_the_queue_and_validates_rows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "jobs.csv")
+            with open(path, "w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["type", "focus_keyword", "asins"])
+                writer.writerow(["single", "desk trash can", "B07B8GX69W"])
+                writer.writerow(["vs", "trash can comparison", "bad;B07PBV75T2"])
+            jobs = load_jobs(path)
+            self.assertEqual(len(jobs), 2)
+            self.assertEqual(jobs[0]["asins"], ["B07B8GX69W"])
+            self.assertEqual(jobs[0]["validation_errors"], [])
+            self.assertTrue(any("invalid_asin_format" in e for e in jobs[1]["validation_errors"]))
+
+    def test_empty_manual_data_is_optional(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "manual_data.csv")
+            open(path, "w", encoding="utf-8").close()
+            self.assertEqual(load_manual_products(path), {})
+
+    def test_missing_manual_data_is_optional(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "missing.csv")
+            self.assertEqual(load_manual_products(path), {})
+
+    def test_bad_manual_header_does_not_block_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "manual_data.csv")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("wrong,columns\\nvalue,here\\n")
+            self.assertEqual(load_manual_products(path), {})
+
+
+class AmazonParserTests(unittest.TestCase):
+    def test_jsonld_product_fallback_extracts_core_facts(self):
+        html = """
+        <html><head>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org/",
+          "@type": "Product",
+          "name": "Example Stainless Steel Trash Can",
+          "image": ["https://example.com/product.jpg"],
+          "description": "A stainless steel kitchen trash can.",
+          "offers": {"@type": "Offer", "price": "49.99", "priceCurrency": "USD"},
+          "aggregateRating": {"@type": "AggregateRating", "ratingValue": "4.6", "reviewCount": "1200"}
+        }
+        </script>
+        </head><body></body></html>
+        """
+        product = _parse_html("B07B8GX69W", "https://www.amazon.com/dp/B07B8GX69W", html)
+        self.assertEqual(product.title, "Example Stainless Steel Trash Can")
+        self.assertEqual(product.price, "USD 49.99")
+        self.assertEqual(product.rating, "4.6")
+        self.assertEqual(product.review_count, "1200")
+        self.assertEqual(product.image_url, "https://example.com/product.jpg")
+        self.assertTrue(product.features)
+
+    def test_amazon_product_title_selector_is_supported(self):
+        html = '<html><body><span id="productTitle">  Example Product  </span></body></html>'
+        product = _parse_html("B07B8GX69W", "https://www.amazon.com/dp/B07B8GX69W", html)
+        self.assertEqual(product.title, "Example Product")
+
+
+if __name__ == "__main__":
+    unittest.main()
