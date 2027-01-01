@@ -70,7 +70,7 @@ def _first_product_jsonld(soup):
         types = item.get("@type", [])
         if isinstance(types, str):
             types = [types]
-        if any(str(t).lower() == "product" for t in types):
+        if any(str(t).lower().rstrip("/").split("/")[-1] == "product" for t in types):
             return item
     return {}
 
@@ -82,7 +82,6 @@ def _looks_like_captcha(html):
         "api-services-support@amazon.com",
         "sorry, we just need to make sure you're not a robot",
         "validatecaptcha",
-        "captcha",
     ]
     return any(marker in lowered for marker in markers)
 
