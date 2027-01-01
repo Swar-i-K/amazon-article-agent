@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from scraper import Product, scrape_asin
 from llm_generator import generate_list_article, generate_single_article, generate_vs_article
 from doc_writer import html_to_docx, safe_filename
-from seo_research import research_keyword
+from seo_research import audit_article, research_keyword
 
 JOBS_FILE = "jobs.csv"
 MANUAL_DATA_FILE = "manual_data.csv"
@@ -203,8 +203,28 @@ def run():
                 article = generate_vs_article(products, keyword, seo_research)
         except Exception as e:
             print(f"  FAILED to generate article: {e}")
-            summary.append({"job": idx, "status": "failed", "reason": f"llm_error: {e}", "sources": sources})
+            summary.append({"job": idx, "status": "failed", "reason": f"llm_error: {e}", "sources": sources,
+                            "seo_research_file": research_filename})
             continue
+
+        # Audit on-page SEO and save the exact research + article QA record.
+        seo_audit = audit_article(article["title"], article["html"], keyword, job_type)
+        seo_research["article_audit"] = seo_audit
+        seo_research["seo_metadata"] = {
+            "title": seo_audit["seo_title"],
+            "meta_description_draft": seo_audit["meta_description_draft"],
+            "suggested_slug": seo_audit["suggested_slug"],
+        }
+        if not research_filename:
+            research_slug = re.sub(r"[^a-z0-9]+", "-", keyword.lower()).strip("-")[:48] or f"job-{idx}"
+            research_filename = f"{idx:02d}_{research_slug}.json"
+        research_path = os.path.join(SEO_RESEARCH_DIR, research_filename)
+        with open(research_path, "w", encoding="utf-8") as research_file:
+            json.dump(seo_research, research_file, indent=2, ensure_ascii=False)
+        if seo_audit["warnings"]:
+            print("  SEO QA WARNINGS: " + " | ".join(seo_audit["warnings"]))
+        else:
+            print("  SEO QA: no basic on-page warnings detected.")
 
         try:
             filename = safe_filename(article["title"], idx)
@@ -217,7 +237,7 @@ def run():
             success_count += 1
             summary.append({
                 "job": idx, "status": "success", "file": filename,
-                "title": article["title"], "sources": sources, "seo_research_file": research_filename,
+                "title": article["title"], "sources": sources, "seo_research_file": research_filename,\n                "seo_audit": seo_audit,
                 **({"word_count": article["word_count"], "skipped_asins": skipped}
                    if job_type == "list" else {}),
             })
