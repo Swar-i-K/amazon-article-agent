@@ -88,11 +88,16 @@ vs,budget blender comparison,B08P29T3WW;B0018UI4T6
 6. কাজ শেষ হয়ে গেলে GitHub Actions runner নিজে থেকেই বন্ধ হয়ে যাবে —
    কিছু বন্ধ করার দরকার নেই।
 
-## Use the video agent's facts.yaml (recommended)
+## Independent product research
 
-The article workflow checks out `Swar-i-K/amazon-video-agent` and reads `projects/<ASIN>/facts.yaml` for every ASIN in `jobs.csv`. No copying to `manual_data.csv` or CSV format change is needed. The job ASIN must match the project folder and the YAML `asin:` field.
+This repository is a standalone article-writing agent. It does not read, download, or depend on facts, assets, or project folders from any video-generation repository.
 
-The generator uses `product_name`, `manufacturer_claims`, `specs`, `pros`, `cons`, `not_for`, `use_cases`, and a valid Amazon `affiliate_url` when present. It does not import prices, ratings, or review counts. If a matching facts file exists, it is used as the source; missing facts are not filled by scraping. If no matching file exists, the workflow falls back to `manual_data.csv`, then the scraper.
+For each ASIN in `jobs.csv`, the agent:
+1. Uses a matching row in this repository's `manual_data.csv` when you have supplied verified product information.
+2. Otherwise researches the product directly from its Amazon.com listing using this repository's Playwright scraper.
+3. Passes only the information it successfully retrieved to the article generator. Missing prices, ratings, review counts, images, or features are not invented.
+
+The workflow does not require pre-created `facts.yaml` files or cross-repository access. Amazon may still block automated requests or show a CAPTCHA; those ASINs are recorded as failed in `run_summary.json`.
 
 ## Manual product-data fallback (new)
 
