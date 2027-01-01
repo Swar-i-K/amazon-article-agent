@@ -408,6 +408,14 @@ Requirements:
     return {"title": title, "html": html}
 
 
+def _truncate_title_words(value: str, limit: int = 60) -> str:
+    value = re.sub(r"\\s+", " ", value or "").strip()
+    if len(value) <= limit:
+        return value
+    shortened = value[:limit].rsplit(" ", 1)[0].rstrip(" .:-")
+    return shortened or value[:limit].rstrip(" .:-")
+
+
 def _make_title(subject: str, focus_keyword: str, kind: str, count: int = 0) -> str:
     label = {"single": "single-product review", "vs": "product comparison",
              "list": f"ranked top-{count} product roundup"}.get(kind, "product comparison")
@@ -418,18 +426,14 @@ article. Subject: {subject}. It must include the exact focus keyword phrase natu
 "{focus_keyword}". Keep the full title at or below 60 characters. Return only the title text, nothing else.
 """
     title = _chat(prompt, temperature=0.6, max_tokens=400).strip()
-    title = re.sub(r"^\s*[`'\"“”]+|[`'\"“”]+\s*$", "", title)
-    title = re.sub(r"^\s*(title|seo title)\s*:\s*", "", title, flags=re.IGNORECASE)
-    title = re.sub(r"\s+", " ", title).strip(" .:-")
-    keyword = re.sub(r"\s+", " ", focus_keyword or "").strip()
-    if len(title) > 60:
-        title = title[:60].rsplit(" ", 1)[0].rstrip(" .:-")
+    title = re.sub(r"^\\s*[\x60'\"“”]+|[\x60'\"“”]+\\s*$", "", title)
+    title = re.sub(r"^\\s*(title|seo title)\\s*:\\s*", "", title, flags=re.IGNORECASE)
+    title = _truncate_title_words(re.sub(r"\\s+", " ", title).strip(" .:-"))
+    keyword = re.sub(r"\\s+", " ", focus_keyword or "").strip()
     if keyword and keyword.casefold() not in title.casefold():
-        suffix = " Review"
-        title = (keyword[:60 - len(suffix)].rstrip() + suffix) if len(keyword) <= 60 else keyword[:60].rsplit(" ", 1)[0]
-    if len(title) > 60:
-        title = title[:60].rsplit(" ", 1)[0].rstrip(" .:-")
-    return title or (keyword[:60].rsplit(" ", 1)[0] if keyword else "Product Review")
+        title = f"{keyword} Review" if len(keyword) + len(" Review") <= 60 else keyword
+        title = _truncate_title_words(title)
+    return title or "Product Review"
 
 
 # ---------------------------------------------------------------------------
