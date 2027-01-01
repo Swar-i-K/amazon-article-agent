@@ -409,7 +409,7 @@ Requirements:
 
 
 def _truncate_title_words(value: str, limit: int = 60) -> str:
-    value = re.sub(r"\\s+", " ", value or "").strip()
+    value = re.sub(r"\s+", " ", value or "").strip()
     if len(value) <= limit:
         return value
     shortened = value[:limit].rsplit(" ", 1)[0].rstrip(" .:-")
@@ -426,10 +426,10 @@ article. Subject: {subject}. It must include the exact focus keyword phrase natu
 "{focus_keyword}". Keep the full title at or below 60 characters. Return only the title text, nothing else.
 """
     title = _chat(prompt, temperature=0.6, max_tokens=400).strip()
-    title = re.sub(r"^\\s*[\x60'\"“”]+|[\x60'\"“”]+\\s*$", "", title)
-    title = re.sub(r"^\\s*(title|seo title)\\s*:\\s*", "", title, flags=re.IGNORECASE)
-    title = _truncate_title_words(re.sub(r"\\s+", " ", title).strip(" .:-"))
-    keyword = re.sub(r"\\s+", " ", focus_keyword or "").strip()
+    title = re.sub(r"^\s*[\x60'\"“”]+|[\x60'\"“”]+\s*$", "", title)
+    title = re.sub(r"^\s*(title|seo title)\s*:\s*", "", title, flags=re.IGNORECASE)
+    title = _truncate_title_words(re.sub(r"\s+", " ", title).strip(" .:-"))
+    keyword = re.sub(r"\s+", " ", focus_keyword or "").strip()
     if keyword and keyword.casefold() not in title.casefold():
         title = f"{keyword} Review" if len(keyword) + len(" Review") <= 60 else keyword
         title = _truncate_title_words(title)
