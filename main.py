@@ -237,7 +237,8 @@ def run():
             success_count += 1
             summary.append({
                 "job": idx, "status": "success", "file": filename,
-                "title": article["title"], "sources": sources, "seo_research_file": research_filename,\n                "seo_audit": seo_audit,
+                "title": article["title"], "sources": sources, "seo_research_file": research_filename,
+                "seo_audit": seo_audit,
                 **({"word_count": article["word_count"], "skipped_asins": skipped}
                    if job_type == "list" else {}),
             })
