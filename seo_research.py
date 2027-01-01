@@ -9,7 +9,6 @@ import json
 import re
 import time
 from datetime import datetime, timezone
-from urllib.parse import quote_plus
 
 import requests
 
@@ -25,7 +24,7 @@ MAX_SUGGESTIONS = 60
 
 
 def _clean(value):
-    return re.sub(r"\\s+", " ", str(value or "")).strip()
+    return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
 def _google_suggest(query):
@@ -75,20 +74,20 @@ SOURCES = (
 
 def classify_intent(query):
     q = _clean(query).lower()
-    if re.search(r"\\b(vs|versus|compare|comparison|alternative|alternatives|review|reviews)\\b", q):
+    if re.search(r"\b(vs|versus|compare|comparison|alternative|alternatives|review|reviews)\b", q):
         return "commercial_investigation"
-    if re.search(r"\\b(best|top|recommended|under \\$?\\d+|buy|for sale|deal|cheap)\\b", q):
+    if re.search(r"\b(best|top|recommended|under \$?\d+|buy|for sale|deal|cheap)\b", q):
         return "commercial_investigation" if "best" in q or "top" in q else "transactional"
-    if re.match(r"^(how|what|why|when|where|which|who|is|are|does|do|can|should|will)\\b", q):
+    if re.match(r"^(how|what|why|when|where|which|who|is|are|does|do|can|should|will)\b", q):
         return "informational"
-    if re.search(r"\\b(brand|model|manual|customer service)\\b", q):
+    if re.search(r"\b(brand|model|manual|customer service)\b", q):
         return "navigational"
     return "mixed_or_unclear"
 
 
 def _is_question(query):
     return bool(re.match(
-        r"^(how|what|why|when|where|which|who|is|are|does|do|can|should|will)\\b",
+        r"^(how|what|why|when|where|which|who|is|are|does|do|can|should|will)\b",
         _clean(query).lower(),
     ))
 
@@ -198,4 +197,4 @@ def format_research_brief(research):
         "closely related observed phrases naturally; use real question queries to shape "
         "FAQs and headings; omit irrelevant suggestions rather than forcing them."
     )
-    return "\\n".join(lines)
+    return "\n".join(lines)
