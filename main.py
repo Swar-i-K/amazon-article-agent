@@ -1,7 +1,7 @@
 """
 main.py
 Reads jobs.csv as the sole job queue. manual_data.csv is optional product
-fact fallback; an absent, empty, or unusable manual file never blocks jobs.
+fact override. Amazon blocks are reported; no third-party scraper is used.
 """
 import csv
 import json
@@ -213,7 +213,7 @@ def run():
             product, source = get_product(asin, manual_products, product_cache)
             products.append(product)
             sources[asin] = source
-            if source in {"scraped", "amazon_playwright", "firecrawl"}:
+            if source in {"scraped", "amazon_playwright"}:
                 time.sleep(2)
 
         skipped_asins = [p.asin for p in products if not p.ok]
