@@ -177,8 +177,8 @@ def research_keyword(seed, market="US"):
 def audit_article(title, html, focus_keyword, job_type="single"):
     """Create a transparent on-page SEO checklist; warnings never fabricate facts."""
     soup = BeautifulSoup(html or "", "html.parser")
-    text = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True)).strip()
-    words = re.findall(r"\\b[\\w'-]+\\b", text)
+    text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
+    words = re.findall(r"\b[\w'-]+\b", text)
     keyword = _clean(focus_keyword)
     keyword_count = len(re.findall(re.escape(keyword), text, flags=re.IGNORECASE)) if keyword else 0
     title_has_keyword = bool(keyword and re.search(re.escape(keyword), title or "", re.IGNORECASE))
@@ -226,7 +226,7 @@ def audit_article(title, html, focus_keyword, job_type="single"):
             "title_contains_focus_keyword": title_has_keyword,
             "opening_paragraph_contains_focus_keyword": intro_has_keyword,
             "exactly_one_h1": h1_count == 1,
-            "has_faq_section": bool(re.search(r"\\bFAQs?\\b", text, re.IGNORECASE)),
+            "has_faq_section": bool(re.search(r"\bFAQs?\b", text, re.IGNORECASE)),
         },
         "warnings": warnings,
     }
