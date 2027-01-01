@@ -98,7 +98,7 @@ For every valid row in `jobs.csv`, the agent independently:
 2. **Classifies search intent** for the supplied focus keyword and observed related queries (informational, commercial investigation, transactional, or navigational).
 3. **Collects buying questions and comparison phrases** from actual autocomplete responses to guide headings, FAQs, and useful article sections.
 4. **Saves a timestamped research report** in `seo_research/` and includes the research brief in the article-writing prompts.
-5. **Retrieves product facts independently** from this repository's verified `manual_data.csv` entries first, then its own Amazon.com Playwright scraper.
+5. **Retrieves product facts independently** from this repository's optional verified `manual_data.csv` overrides when present; otherwise it uses its own Amazon.com Playwright scraper. `jobs.csv` alone defines the jobs and ASINs to process.
 6. **Generates the article** using only the retrieved product facts and relevant search evidence.
 
 ### Important data-integrity limits
@@ -113,7 +113,7 @@ The workflow artifact now includes both generated Word documents and the corresp
 
 ## Manual product-data fallback (new)
 
-Amazon may block GitHub Actions even when the product page opens normally in your own browser. To keep an article job moving without guessing product facts, use `manual_data.csv`.
+`jobs.csv` is the only job queue: it defines the article type, focus keyword, and ASINs. `manual_data.csv` is optional and never decides which jobs run. An absent, empty, or malformed manual-data file is ignored with a warning, and the agent continues with its own Amazon research. Amazon may block GitHub Actions even when the product page opens normally in your own browser. To keep an article job moving without guessing product facts, you may add verified product facts to `manual_data.csv`.
 
 - Add one row per ASIN you want to provide manually.
 - If an ASIN exists in `manual_data.csv`, the agent uses that row and does not request that ASIN from Amazon.
@@ -136,7 +136,7 @@ B01728NLRG,"Exact product title from listing",$29.99,4.5,1200,https://example.co
 
 You can manually enter only the ASIN and title; price, rating, review count, image and features can stay blank. Without at least a verified title, the agent will not use the row.
 
-**Workflow status is also corrected:** if no article is generated, the GitHub Actions run now exits with an error instead of showing a misleading green success. If at least one article is generated, successful documents are retained and the run completes.
+**Batch status is strict:** the run summary reports successful, failed, invalid, and skipped jobs. GitHub Actions exits with an error if any requested job fails, is invalid, is skipped by the run limit, or if zero articles are generated. Successfully generated documents are still uploaded because the artifact step runs even after a failure. A green run therefore means every requested job completed.
 
 ## যদি কোনো ASIN বার বার ফেইল হয়
 - সেই ASIN-টার Amazon পেজ ব্রাউজারে খুলে দেখো এটা এখনো available কিনা।
